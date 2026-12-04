@@ -92,9 +92,21 @@ export class JourneyService {
     const minConf = this.ctx.cfg.ocr.minConfidence;
     const fields = Object.fromEntries(FIELD_KEYS.map((k) => [k, { value: null, source: null, status: 'missing' } as Field])) as Fields;
     const extras: Extras = { ...d.extras, docManagers: [], authLetters: [], flags: [], docCrStatus: undefined };
+    // اسم المنشأة في السجل: لمعرفة إن كانت شهادة ضريبة لمكلف آخر تُدرج المنشأة فرعًا تحته
+    const crName = docs.map((x) => j.parse<ExtractionResult>(x.extraction)).find((x) => x?.kind === 'cr')?.fields.find((f) => f.key === 'companyName')?.value;
+    let vatBranchOf: string | undefined;
     for (const doc of docs) {
-      const ex = j.parse<ExtractionResult & { ocr?: boolean }>(doc.extraction);
-      if (!ex) continue;
+      const ex0 = j.parse<ExtractionResult & { ocr?: boolean }>(doc.extraction);
+      if (!ex0) continue;
+      let ex = ex0;
+      if (ex.kind === 'vat' && crName) {
+        const taxpayer = ex.fields.find((f) => f.key === 'companyName')?.value;
+        if (taxpayer && !sameCompanyName(taxpayer, crName) && ex.branches?.some((b) => sameCompanyName(b.name, crName))) {
+          // المنشأة فرع مسجل تحت مكلف آخر: الرقم الضريبي يُعتمد، واسم المكلف ورقم سجله لا يُقارنان بالسجل
+          vatBranchOf = taxpayer;
+          ex = { ...ex, fields: ex.fields.filter((f) => f.key !== 'companyName' && f.key !== 'crNumber') };
+        }
+      }
       extras.docManagers.push(...ex.managers);
       extras.flags.push(...ex.flags);
       if (ex.kind === 'authorization') {
@@ -117,7 +129,15 @@ export class JourneyService {
             note: norm.error ?? ((f as any).guessed ? 'قرأنا الاسم من السجل بدون عنوان واضح، تأكد منه' : lowConf ? 'قراءة غير مؤكدة من صورة، راجع القيمة' : undefined), candidates: [cand],
           };
         } else {
-          const same = key === 'companyName' ? sameCompanyName(cur.value ?? cur.candidates?.[0]?.value ?? '', norm.value) : (cur.value ?? cur.candidates?.[0]?.value) === norm.value;
+          const prev = cur.value ?? cur.candidates?.[0]?.value ?? '';
+          // الرقم الوطني الموحد (7…) ورقم السجل القديم لنفس المنشأة ليسا تعارضًا؛ رقم شهادة السجل هو المعتمد
+          const unifiedPair = key === 'crNumber' && !!prev && (prev[0] === '7') !== (norm.value[0] === '7');
+          if (unifiedPair && cur.status !== 'conflict') {
+            if (ex.kind === 'cr') fields[key] = { ...cur, value: norm.value, docId: doc.id, docName: doc.display_name, page: f.page, candidates: [cand, ...(cur.candidates ?? [])] };
+            else cur.candidates = [...(cur.candidates ?? []), cand];
+            continue;
+          }
+          const same = key === 'companyName' ? sameCompanyName(prev, norm.value) : prev === norm.value;
           if (!same) {
             fields[key] = { value: null, source: null, status: 'conflict', note: 'قيمتان مختلفتان في المستندات، اختر الصحيحة أو أدخلها', candidates: [...(cur.candidates ?? []), cand] };
           } else cur.candidates = [...(cur.candidates ?? []), cand];
@@ -157,6 +177,7 @@ export class JourneyService {
       else fields.crNumber = { ...fields.crNumber, note: 'تعذر التحقق الآلي من السجل؛ سيُحال الطلب للمراجعة' };
     } else extras.registry = undefined;
     // حفظ الحقول المخفية بعيدًا عن العميل
+    if (vatBranchOf && fields.vatNumber.value && !fields.vatNumber.note) fields.vatNumber = { ...fields.vatNumber, note: `الرقم الضريبي للمكلف «${vatBranchOf}»، ومنشأتك مسجلة فرعًا تحته` };
     return this.save(d, { fields, extras });
   }
 

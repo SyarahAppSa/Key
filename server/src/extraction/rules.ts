@@ -7,7 +7,7 @@ import { foldArabic, latinDigits, cleanText } from '../util/arabic.js';
 export type DocKind = 'cr' | 'vat' | 'address' | 'authorization' | 'unknown';
 export type Line = { text: string; page: number; confidence?: number };
 export type Extracted = { key: string; value: string; page: number; confidence?: number; rawLabel?: string; guessed?: boolean };
-export type ExtractionResult = { kind: DocKind; fields: Extracted[]; managers: string[]; flags: string[] };
+export type ExtractionResult = { kind: DocKind; fields: Extracted[]; managers: string[]; flags: string[]; branches?: { cr: string; name: string }[] };
 
 export const FIELD_KEYS = ['companyName', 'crNumber', 'vatNumber', 'addrShortCode', 'addrBuildingNo', 'addrStreet', 'addrDistrict', 'addrCity', 'addrPostalCode', 'addrAdditionalNo', 'email', 'phone', 'repName'] as const;
 export type FieldKey = (typeof FIELD_KEYS)[number];
@@ -117,21 +117,38 @@ export function extractFields(lines: Line[]): ExtractionResult {
       if (spec.pattern) {
         const m = latinDigits(raw).toUpperCase().match(spec.pattern) ?? latinDigits(l.text).toUpperCase().match(spec.pattern);
         value = m ? m[1].replace(/\s/g, '') : null;
-      } else value = raw.replace(/[:：]/g, '').trim();
+      } else {
+        value = raw.replace(/[:：]/g, '').trim();
+        // الشهادات ثنائية اللغة: «شركة … Name Taxpayer» → نحذف الذيل الإنجليزي من القيمة العربية
+        if (/[\u0600-\u06FF]/.test(value)) value = value.replace(/(\s+[A-Za-z][A-Za-z./]*)+\s*$/, '').trim();
+      }
       if (value && value.length <= 120) { found = { key, value, page: l.page, confidence: l.confidence, rawLabel: label }; break; }
     }
     // احتياط للأرقام: صيغة فريدة في المستند كله
     if (!found && spec.pattern && (key === 'crNumber' || key === 'vatNumber')) {
-      const all = lines.flatMap((l) => [...latinDigits(l.text).matchAll(new RegExp(spec.pattern!.source, 'g'))].map((m) => ({ v: m[1], l })));
+      // الأرقام قد تُطبع مجزأة بمسافات («300 1234 5678 0003»)
+      const all = lines.flatMap((l) => {
+        const t = latinDigits(l.text);
+        return [t, t.replace(/(\d)[\s\u00a0]+(?=\d)/g, '$1')].flatMap((x) => [...x.matchAll(new RegExp(spec.pattern!.source, 'g'))].map((m) => ({ v: m[1], l })));
+      });
       const uniq = [...new Set(all.map((a) => a.v))];
       if (uniq.length === 1) found = { key, value: uniq[0], page: all[0].l.page, confidence: all[0].l.confidence };
     }
     // احتياط لاسم المنشأة في السجل: سطر يبدأ بـ«شركة/مؤسسة» بلا عنوان، ويُعرض للتأكيد
     if (!found && key === 'companyName' && kind === 'cr') {
-      const l = lines.find((x) => /^(شركه|موسسه|مصنع|مكتب)\s+\S+/.test(foldArabic(x.text)) && nameLike(x.text));
-      if (l) found = { key, value: tidyName(cleanText(latinDigits(l.text))), page: l.page, confidence: l.confidence, guessed: true };
+      const idx = lines.findIndex((x) => /^(شركه|موسسه|مصنع|مكتب)\s+\S+/.test(foldArabic(x.text)) && nameLike(x.text));
+      const l = lines[idx];
+      // في رأس الشهادة (أول أسطرها) هو اسم المنشأة؛ أبعد من ذلك يُعرض للتأكيد
+      if (l) found = { key, value: tidyName(cleanText(latinDigits(l.text))), page: l.page, confidence: l.confidence, guessed: idx > 3 };
     }
     if (found) fields.push(found);
+  }
+  if (kind === 'address') addressFallbacks(lines, fields);
+  // قائمة فروع المكلف في شهادة الضريبة: «1010904777 شركة …»
+  let branches: { cr: string; name: string }[] | undefined;
+  if (kind === 'vat') {
+    const at = lines.findIndex((l) => /قايمه فروع|list of taxpayer branches|branches taxpayer of list/i.test(foldArabic(l.text)));
+    if (at >= 0) branches = lines.slice(at + 1).map((l) => cleanText(latinDigits(l.text)).match(/^(\d{10})\s+(.{3,90})$/)).filter((m): m is RegExpMatchArray => !!m && !SUSPICIOUS.test(m[2])).map((m) => ({ cr: m[1], name: m[2].trim() }));
   }
   if (kind === 'cr') {
     for (const l of lines) {
@@ -148,5 +165,29 @@ export function extractFields(lines: Line[]): ExtractionResult {
       }
     }
   }
-  return { kind, fields, managers, flags };
+  return { kind, fields, managers, flags, ...(branches?.length ? { branches } : {}) };
+}
+
+/**
+ * العنوان الوطني يأتي أحيانًا سطرًا واحدًا: «8228 طريق الملك فهد، العليا، الرياض 12214 - 3456».
+ * نكمل الحقول الناقصة منه ومن الصيغ الفريدة، ونعرضها للتأكيد.
+ */
+function addressFallbacks(lines: Line[], fields: Extracted[]) {
+  const has = (k: string) => fields.some((f) => f.key === k);
+  const add = (key: string, value: string, l: Line) => { if (!has(key) && value) fields.push({ key, value: value.trim(), page: l.page, confidence: l.confidence, guessed: true }); };
+  const clean = lines.filter((l) => !SUSPICIOUS.test(foldArabic(l.text)));
+  // العنوان المختصر: صيغة فريدة (4 أحرف + 4 أرقام)
+  const sc = [...new Set(clean.flatMap((l) => [...latinDigits(l.text).toUpperCase().matchAll(/\b([A-Z]{4})\s?(\d{4})\b/g)].map((m) => m[1] + m[2])))];
+  if (sc.length === 1) add('addrShortCode', sc[0], clean.find((l) => latinDigits(l.text).toUpperCase().replace(/\s/g, '').includes(sc[0]))!);
+  for (const l of clean) {
+    const t = cleanText(latinDigits(l.text));
+    const m = t.match(/(?:^|[^\d])(\d{4})\s+([^\d،,\-–]{2,40}?)\s*[،,\-–]\s*([^\d،,\-–]{2,30}?)\s*[،,\-–]?\s*([^\d،,\-–]{2,25}?)\s+(\d{5})(?:\s*[-–]\s*(\d{4}))?/);
+    if (!m) continue;
+    add('addrBuildingNo', m[1], l); add('addrStreet', m[2], l); add('addrDistrict', m[3], l); add('addrCity', m[4], l); add('addrPostalCode', m[5], l);
+    if (m[6]) add('addrAdditionalNo', m[6], l);
+    break;
+  }
+  // الرمز البريدي: رقم من 5 خانات وحيد في الوثيقة
+  const pc = [...new Set(clean.flatMap((l) => [...latinDigits(l.text).matchAll(/(?<!\d)(\d{5})(?!\d)/g)].map((m) => m[1])))];
+  if (pc.length === 1) add('addrPostalCode', pc[0], clean.find((l) => latinDigits(l.text).includes(pc[0]))!);
 }

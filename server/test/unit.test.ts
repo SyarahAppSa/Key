@@ -1,3 +1,5 @@
+import { parseAddressProof, isAddressProof } from '../src/extraction/address-proof.js';
+import { sameCompanyName } from '../src/util/arabic.js';
 import { describe, it, expect } from 'vitest';
 import { parsePlate } from '../src/domain/plate.js';
 import { parsePolicyText, validatePolicy } from '../src/domain/policy.js';
@@ -87,7 +89,9 @@ describe('الاستخراج', () => {
     // عنوان إنجليزي
     expect(name(['Commercial Registration', 'Trade Name: Alofoq Transport Co.'])).toMatchObject({ value: 'Alofoq Transport Co.' });
     // بلا عنوان: سطر يبدأ بـ«شركة» يُقرأ ويُعرض للتأكيد
-    expect(name(['وزارة التجارة', 'شهادة السجل التجاري', 'شركة النسيم للخدمات اللوجستية', 'الرقم الوطني الموحد 7036677990'])).toMatchObject({ value: 'شركة النسيم للخدمات اللوجستية', guessed: true });
+    expect(name(['وزارة التجارة', 'شهادة السجل التجاري', 'شركة النسيم للخدمات اللوجستية', 'الرقم الوطني الموحد 7036677990'])).toMatchObject({ value: 'شركة النسيم للخدمات اللوجستية', guessed: false });
+    // بعيدًا عن رأس الشهادة: يُعرض للتأكيد
+    expect(name(['وزارة التجارة', 'شهادة السجل التجاري', 'الرقم الوطني الموحد 7036677990', 'تاريخ الإصدار 2023', 'نوع الكيان', 'شركة النسيم للخدمات اللوجستية'])).toMatchObject({ guessed: true });
     // لا يأخذ رأس الشهادة أو عنوانًا آخر اسمًا
     expect(name(['وزارة التجارة', 'شهادة السجل التجاري', 'الاسم التجاري', 'رقم السجل التجاري', '1010987654'])).toBeUndefined();
   });
@@ -101,6 +105,45 @@ describe('الاستخراج', () => {
       .toMatchObject({ companyName: 'شركة الأفق للنقل المحدودة', vatNumber: '310123456700003' });
     // السجل الجديد فيه قسم «العنوان الوطني» ويبقى سجلًا
     expect(extractFields([{ text: 'شهادة السجل التجاري', page: 1 }, { text: 'العنوان الوطني', page: 1 }]).kind).toBe('cr');
+  });
+  it('العنوان الوطني في سطر واحد يُفكك إلى حقوله', () => {
+    const r = extractFields([{ text: 'العنوان الوطني', page: 1 }, { text: 'RRAB 1234', page: 1 }, { text: '8228 طريق الملك فهد، العليا، الرياض 12214 - 3456', page: 1 }]);
+    const v = Object.fromEntries(r.fields.map((f) => [f.key, f.value]));
+    expect(v).toMatchObject({ addrShortCode: 'RRAB1234', addrBuildingNo: '8228', addrStreet: 'طريق الملك فهد', addrDistrict: 'العليا', addrCity: 'الرياض', addrPostalCode: '12214', addrAdditionalNo: '3456' });
+    expect(r.fields.every((f) => f.guessed)).toBe(true);
+  });
+  it('الرقم الضريبي المطبوع بمسافات يُقرأ', () => {
+    const r = extractFields([{ text: 'شهادة تسجيل ضريبة القيمة المضافة', page: 1 }, { text: '310 1234 5670 0003', page: 1 }]);
+    expect(r.fields.find((f) => f.key === 'vatNumber')?.value).toBe('310123456700003');
+  });
+  it('مطابقة اسم المنشأة تتجاهل الشكل القانوني', () => {
+    expect(sameCompanyName('شركة ميسان لتقنية المعلومات شركة شخص واحد', 'ميسان لتقنية المعلومات')).toBe(true);
+    expect(sameCompanyName('شركة ميسان لتقنية المعلومات ذات مسؤولية محدودة', 'شركة ميسان لتقنية المعلومات')).toBe(true);
+    expect(sameCompanyName('شركة الأفق الحديثة للتجارة', 'شركة الأفق للنقل المحدودة')).toBe(false);
+  });
+  it('إثبات العنوان الوطني الممسوح: تصويت بين القراءات وتحقق تقاطعي', () => {
+    // نصوص قراءة اصطناعية بنفس شكل مخرجات Tesseract بعد إزالة حدود المربعات (قيم وهمية)
+    const latin = [
+      'Address Details Jigisd Juolas\nShort adress K L oO M 7 3 1 6 call Lilgial\n7. 3 1 6 No.45 45pij 7 3 O 6\n5 2 8 4. AlNakheel Dist. Wtjo 5 2 8 4\n11564 11564\nRIYADH ualyl',
+      'Address Details Jigisd usbo\nShort Address K L oO M 7 3 1 6 pina\n7 3 1 6 No.45 45a5 7 3 1 6\n5 2 8 4 AlNakheel Dist. ulsiio 5 2 8 4\n11564 11564\nRIYADH yabyl',
+      'Address Details x\nShort Address K L O M 7 3 1 6. Ss\n7 3 1 6 No45 2pi 7 3 O S\n5 2 8 4 AlNakhee Dist. 5 2 B 4\nv2 aiiis 11504\nRIYADH welt',
+    ];
+    const arabic = 'Address Details تفاصيل العنوان\nShort ممع 8 L 0 M 7 3 1 6 لعنوان\n7 3 1 6 No.45 رقم45 7 3 1 6\n5 2 8 4 ميرمل Dist. حيالنخيل 5 2 8 4\n11564 11564\nRIYADH الرياض';
+    const v = Object.fromEntries(parseAddressProof(latin, arabic).map((f) => [f.key, f.value]));
+    expect(v).toEqual({ addrBuildingNo: '7316', addrAdditionalNo: '5284', addrPostalCode: '11564', addrShortCode: 'KLOM7316', addrDistrict: 'النخيل', addrStreet: 'رقم 45', addrCity: 'الرياض' });
+    expect(isAddressProof('العنوان الوطني NATIONAL ADDRESS\nAddress Proof')).toBe(true);
+    expect(isAddressProof('شهادة السجل التجاري')).toBe(false);
+  });
+  it('شهادة ضريبة لمكلف آخر: قائمة الفروع تُقرأ، والذيل الإنجليزي يُحذف من الاسم', () => {
+    const r = extractFields(['شهادة تسجيل في ضريبة القيمة المضافة', 'اسم المكلف شركة النجم الساطع للمقاولات Name Taxpayer', 'رقم التسجيل الضريبي Number Registration VAT', '310000000000003', 'قائمة فروع المكلف', '1010000123 شركة القمر لتقنية المعلومات', 'Riyadh'].map((text) => ({ text, page: 1 })));
+    expect(r.fields.find((f) => f.key === 'companyName')?.value).toBe('شركة النجم الساطع للمقاولات');
+    expect(r.fields.find((f) => f.key === 'vatNumber')?.value).toBe('310000000000003');
+    expect(r.branches).toEqual([{ cr: '1010000123', name: 'شركة القمر لتقنية المعلومات' }]);
+  });
+  it('السجل الجديد: الاسم في رأس الشهادة يُعتمد بلا تأكيد إضافي', () => {
+    const r = extractFields(['شهادة السجل التجاري', 'البيانات الأساسية للسجل التجاري', 'شركة القمر لتقنية المعلومات', 'الرقم الوطني الموحد: 7000000001', 'حالة السجل: نشط'].map((text) => ({ text, page: 1 })));
+    expect(r.fields.find((f) => f.key === 'companyName')).toMatchObject({ value: 'شركة القمر لتقنية المعلومات', guessed: false });
+    expect(r.fields.find((f) => f.key === 'crNumber')?.value).toBe('7000000001');
   });
   it('الأوامر داخل المستند تبقى بيانات: لا تُستخرج ويُوسم المستند', () => {
     const r = extractFields([

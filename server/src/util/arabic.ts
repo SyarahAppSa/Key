@@ -28,11 +28,18 @@ export function foldArabic(s: string) {
     .replace(/ئ/g, 'ي')
     .toLowerCase();
 }
-/** مقارنة أسماء المنشآت دون الكلمات العامة */
+/** مقارنة أسماء المنشآت دون الشكل القانوني والكلمات العامة: متطابقة إن كانت كلمات أحدهما ضمن الآخر */
 export function sameCompanyName(a: string, b: string) {
-  const strip = (s: string) =>
+  const tokens = (s: string) =>
     foldArabic(s)
-      .replace(/\b(شركه|مؤسسه|ذات المسووليه المحدوده|المحدوده|للتجاره)\b/g, ' ')
-      .replace(/[^\p{L}\p{N}]+/gu, '');
-  return strip(a) === strip(b);
+      .replace(/(شركه شخص واحد|شخص واحد|ذات المسووليه المحدوده|ذات مسووليه محدوده|مساهمه مقفله|مساهمه مبسطه|مساهمه|المحدوده|محدوده|فرع)/g, ' ')
+      .replace(/\b(co|company|ltd|llc|est|corp|inc|limited)\b\.?/g, ' ')
+      .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+      .split(/\s+/)
+      .filter((w) => w && !['شركه', 'موسسه', 'مصنع', 'مكتب'].includes(w));
+  const ta = tokens(a), tb = tokens(b);
+  if (!ta.length || !tb.length) return false;
+  if (ta.join('') === tb.join('')) return true;
+  const [small, big] = ta.length <= tb.length ? [ta, new Set(tb)] : [tb, new Set(ta)];
+  return small.length >= 2 && small.every((w) => big.has(w));
 }

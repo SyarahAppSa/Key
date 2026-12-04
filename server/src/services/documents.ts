@@ -8,6 +8,7 @@ import { sniff, extensionMatches, safeDisplayName } from '../extraction/files.js
 import { readPdf } from '../extraction/pdf.js';
 import { extractFields, type Line, type ExtractionResult } from '../extraction/rules.js';
 import { splitByPages } from '../extraction/split.js';
+import { isAddressProof, ocrAddressProof, parseAddressProof } from '../extraction/address-proof.js';
 import { AppError, type Ctx } from './context.js';
 import type { DraftRow, JourneyService } from './journey.js';
 import { track } from './metrics.js';
@@ -114,7 +115,19 @@ export class DocumentService {
       return { ...this.result(id), parts: parts.map((p) => this.result(p)) };
     }
 
-    const ex = extractFields(lines);
+    let ex = extractFields(lines);
+    // «إثبات العنوان الوطني» الممسوح: قارئ مخصص يزيل حدود المربعات ويصوّت بين عدة قراءات
+    if (ocrUsed && s.mime === 'application/pdf' && isAddressProof(lines.map((l) => l.text).join('\n'))) {
+      try {
+        const r = await ocrAddressProof(file.buffer);
+        const pf = parseAddressProof(r.latin, r.arabic);
+        if (pf.length) {
+          // نعتمد حقول القارئ المخصص فقط: القراءة العامة لهذه الوثيقة تلتقط أرقامًا مشوهة (رقم الحساب مثلًا)، والاسم يُؤخذ من السجل
+          ex = { ...ex, kind: 'address', fields: pf };
+          meanConf = Math.max(meanConf ?? 0, 80);
+        }
+      } catch (e) { this.ctx.log.warn({ docId: id, err: String(e) }, 'address proof reader failed'); }
+    }
     const { status, error } = this.assess(ex, lines, ocrUsed, meanConf, s.mime);
     db.prepare('UPDATE documents SET kind=?, status=?, error=?, extraction=? WHERE id=?').run(ex.kind, status, error, j.str({ ...ex, ocr: ocrUsed, meanConfidence: meanConf }), id);
     track(this.ctx, d.id, status === 'read' ? 'document_read' : 'document_needs_correction', { kind: ex.kind, ocr: ocrUsed });
