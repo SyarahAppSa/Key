@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data/
+.angular/
+*.log
+.env
+e2e/artifacts/
+web/dist/
