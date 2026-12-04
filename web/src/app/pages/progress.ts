@@ -16,7 +16,7 @@ import { Component, input } from '@angular/core';
     .prog { list-style: none; display: flex; align-items: center; gap: 6px; padding: 0; margin: 0 0 12px; flex-wrap: wrap; font-size: 0.85rem; color: var(--muted); }
     .prog li { display: flex; align-items: center; gap: 6px; }
     .dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); display: inline-grid; place-items: center; font-size: 0.7rem; color: #fff; }
-    .now { color: var(--plum); font-weight: 700; } .now .dot { border-color: var(--violet); }
+    .now { color: var(--ink); font-weight: 700; } .now .dot { border-color: var(--brand); }
     .done { color: var(--ok); } .done .dot { background: var(--ok); border-color: var(--ok); }
     .arrow { color: var(--line); }
   `,

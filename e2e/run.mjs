@@ -30,7 +30,7 @@ const code = async (phone) => {
   }
   throw new Error('no sms');
 };
-let journeyStart, journeyEnd;
+let journeyStart, journeyEnd, ackMs = null, firstCardMs = null;
 // بيانات العرض الاصطناعية تبدأ من حالتها الأولى في كل تشغيل
 await page.request.post(BASE + '/api/dev/reset', { headers: { 'x-miftah': '1' } });
 try {
@@ -115,6 +115,31 @@ try {
     await p2.waitForFunction(() => document.querySelectorAll('.doc .chip.warn').length >= 1, null, { timeout: 30000 });
     await p2.screenshot({ path: path.join(OUT, '09-needs-correction.png'), fullPage: true });
   });
+  let ref2 = '';
+  await step('حفظ الجوال في المسودة المتعثرة', async () => {
+    await p2.getByTestId('f-phone').fill('0559876543'); await p2.getByTestId('f-phone').blur();
+    await p2.waitForTimeout(400);
+    ref2 = (await p2.locator('.head .chip.num').innerText()).trim();
+    if (!/^MFT-/.test(ref2)) throw new Error('no ref: ' + ref2);
+  });
+  // استئناف الطلب نفسه من جوال آخر بعد التحقق من الملكية
+  const p3ctx = await browser.newContext({ ...devices['iPhone 13'], locale: 'ar-SA' });
+  const p3 = await p3ctx.newPage();
+  await step('استئناف من جوال آخر برقم الطلب والتحقق', async () => {
+    await p3.goto(BASE + '/register');
+    if (await p3.getByLabel('رمز التجربة').count()) { await p3.getByLabel('رمز التجربة').fill('PILOT-2026'); await p3.getByRole('button', { name: 'تفعيل' }).click(); }
+    await p3.getByRole('link', { name: 'عندك رقم طلب من جهاز آخر؟' }).click();
+    await p3.getByLabel('رقم الطلب').fill(ref2);
+    await p3.getByLabel('رقم الجوال المسجّل في الطلب').fill('0559876543');
+    await p3.getByRole('button', { name: 'أرسل رمز التحقق' }).click();
+    const inbox = async () => (await (await p3.request.get(BASE + '/api/dev/inbox')).json()).filter((x) => x.to === '+966559876543');
+    let msg; for (let i = 0; i < 20 && !msg; i++) { msg = (await inbox())[0]; if (!msg) await p3.waitForTimeout(150); }
+    await p3.getByLabel('رمز التحقق').fill(msg.body.match(/(\d{6})/)[1]);
+    await p3.getByRole('button', { name: 'تحقق', exact: true }).click();
+    await p3.getByText('تحققنا من ملكيتك للطلب').waitFor({ timeout: 10000 });
+    await p3.getByText('متعارض').first().waitFor({ timeout: 10000 });
+    await p3.screenshot({ path: path.join(OUT, '11-resumed.png'), fullPage: true });
+  });
   // البوابة بمستخدم محدود
   await step('البوابة: مستخدم اطلاع فقط', async () => {
     await p2.goto(BASE + '/portal');
@@ -122,9 +147,30 @@ try {
     await p2.getByText('صلاحيتك اطلاع فقط').waitFor();
     await p2.screenshot({ path: path.join(OUT, '10-portal-viewer.png'), fullPage: true });
   });
+  // المرحلة الثالثة من المحادثة: مالكة الحساب
+  await step('المحادثة بالبث: «غيّر حد مركبات فرع الرياض إلى ١٥٠ لتر أسبوعيًا»', async () => {
+    await p2.getByRole('button', { name: 'خروج' }).click();
+    await p2.getByRole('button', { name: /نورة الشهري/ }).click();
+    await p2.getByLabel('اكتب لمفتاح').fill('غيّر حد مركبات فرع الرياض إلى ١٥٠ لتر أسبوعيًا');
+    const t0 = Date.now();
+    await p2.getByRole('button', { name: 'إرسال' }).click();
+    await p2.locator('.dots, .bubble.miftah p').last().waitFor();
+    ackMs = Date.now() - t0;
+    await p2.getByRole('button', { name: /اعتمد الحد الجديد لـ/ }).waitFor({ timeout: 10000 });
+    firstCardMs = Date.now() - t0;
+    await p2.screenshot({ path: path.join(OUT, '12-limits-preview.png'), fullPage: true });
+    await p2.getByRole('button', { name: /اعتمد الحد الجديد لـ/ }).click();
+    await p2.getByText(/تم تحديث حد/).waitFor({ timeout: 10000 });
+  });
+  await step('ليش المركبة ما قدرت تعبي؟', async () => {
+    await p2.getByLabel('اكتب لمفتاح').fill('ليش المركبة د ر س ٥٦٧٨ ما قدرت تعبي؟');
+    await p2.getByRole('button', { name: 'إرسال' }).click();
+    await p2.getByText('لا يطابق سياسة المركبة', { exact: false }).waitFor({ timeout: 10000 });
+    await p2.screenshot({ path: path.join(OUT, '13-refuel-explained.png'), fullPage: true });
+  });
 } finally {
   const journeyMs = journeyStart && journeyEnd ? journeyEnd - journeyStart : null;
-  const report = { base: BASE, device: 'iPhone 13', journeyMs, within60s: journeyMs !== null && journeyMs <= 60000, steps: results, consoleErrors: errors };
+  const report = { base: BASE, device: 'iPhone 13', journeyMs, within60s: journeyMs !== null && journeyMs <= 60000, chat: { ackVisibleMs: ackMs, cardReadyMs: firstCardMs }, steps: results, consoleErrors: errors };
   fs.writeFileSync(path.join(OUT, 'report.json'), JSON.stringify(report, null, 2));
   console.log('journey (first upload → first vehicle saved):', journeyMs, 'ms; console errors:', errors.length);
   await browser.close();

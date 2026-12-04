@@ -17,16 +17,18 @@ import { JourneyService } from './services/journey.js';
 import { DocumentService } from './services/documents.js';
 import { RegistrationService } from './services/registration.js';
 import { FleetService } from './services/fleet.js';
+import { FleetOpsService } from './services/fleetops.js';
 import { requireUser, assertCan, visibleBranchIds, can } from './services/authz.js';
 import { buildTemplate, parseUpload } from './services/excel.js';
-import { interpret } from './services/assist.js';
+import { interpret, AssistService, assistReport } from './services/assist.js';
+import type { LlmProvider } from './ai/providers.js';
 import { journeyReport, track } from './services/metrics.js';
 import { audit } from './services/audit.js';
 import { REDACT_PATHS } from './util/redact.js';
 
 declare module 'fastify' { interface FastifyRequest { sess: Session | null } }
 
-export async function buildApp(opts: { config?: Config; integrations?: Partial<Integrations>; logger?: boolean } = {}) {
+export async function buildApp(opts: { config?: Config; integrations?: Partial<Integrations>; logger?: boolean; aiProviders?: LlmProvider[] } = {}) {
   const cfg = opts.config ?? loadConfig();
   const db = openDb(cfg.dbFile);
   const core = new DemoCore(cfg.dbFile === ':memory:' ? ':memory:' : path.join(cfg.dataDir, 'core-demo.db'));
@@ -47,6 +49,8 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
   const documents = new DocumentService(ctx, journey);
   const registration = new RegistrationService(ctx, journey, sessions);
   const fleet = new FleetService(ctx, journey);
+  const assist = new AssistService(ctx, opts.aiProviders);
+  const fleetOps = new FleetOpsService(ctx);
   const recovered = fleet.recoverInterrupted();
   if (recovered) app.log.warn({ recovered }, 'interrupted batches marked for retry');
 
@@ -192,6 +196,41 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
     const caps = await int.fleet.getCapabilities(u?.accountId ?? '');
     return interpret(String(body(req).text ?? ''), caps);
   });
+  /**
+   * المحادثة بالبث (SSE): ack فوري، ثم delta للنص، ثم result ببطاقة تحقق منها الخادم.
+   * إغلاق العميل للاتصال يلغي طلب المزوّد فورًا.
+   */
+  app.post('/api/assist/stream', async (req, reply) => {
+    const s = ensureSession(req, reply);
+    const u = s.user_id ? await int.identity.getUser(s.user_id) : null;
+    requireFlag(s, u?.accountId);
+    const b = body(req);
+    const ac = new AbortController();
+    let finished = false;
+    reply.hijack();
+    const raw = reply.raw;
+    // إغلاق الاتصال من العميل (وليس انتهاء قراءة الطلب) يلغي استدعاء المزوّد
+    raw.on('close', () => { if (!finished) ac.abort(); });
+    const cookies = reply.getHeader('set-cookie');
+    raw.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no', ...(cookies ? { 'Set-Cookie': cookies as any } : {}),
+    });
+    raw.flushHeaders?.();
+    const send = (event: string, data: unknown) => { if (!raw.destroyed) raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+    try {
+      await assist.handle({ text: String(b.text ?? ''), sessionId: s.id, user: u, step: String(b.step ?? 'portal').slice(0, 40) }, ac.signal, {
+        ack: (x) => send('ack', x), delta: (t) => send('delta', { text: t }), result: (x) => send('result', x),
+      });
+    } catch (e: any) {
+      app.log.warn({ err: e?.message }, 'assist_failed');
+      send('error', { message: 'تعذر الرد الآن. طلبك محفوظ؛ أعد المحاولة أو كمل من البطاقات مباشرة.' });
+    } finally {
+      finished = true;
+      if (!raw.destroyed) raw.end();
+    }
+  });
+  app.get('/api/assist/status', async () => assist.status());
 
   // ---------------- البوابة والأسطول ----------------
   app.post('/api/logout', async (req, reply) => { if (req.sess) sessions.bindUser(req.sess.id, null, null); reply.clearCookie(COOKIE, { path: '/' }); return { ok: true }; });
@@ -254,11 +293,22 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
   app.get('/api/fleet/batches/:id', async (req) => fleet.batch(await user(req), (req.params as any).id));
   app.post('/api/fleet/batches/:id/retry', async (req) => fleet.retry(await user(req), (req.params as any).id));
 
+  // ---------------- المرحلة الثالثة: متابعة الأسطول ----------------
+  app.post('/api/fleet/ops/limits/preview', async (req) => { const b = body(req); return fleetOps.previewLimits(await user(req), { branchId: b.branchId ?? null, vehicleIds: Array.isArray(b.vehicleIds) ? b.vehicleIds.map(String) : [], policy: b.policy ?? {} }); });
+  app.post('/api/fleet/ops/move/preview', async (req) => { const b = body(req); return fleetOps.previewMove(await user(req), { vehicleIds: Array.isArray(b.vehicleIds) ? b.vehicleIds.map(String) : [], targetBranchId: String(b.targetBranchId ?? ''), onConflict: b.onConflict === 'cap' || b.onConflict === 'skip' ? b.onConflict : undefined }); });
+  app.post('/api/fleet/ops/commit', async (req) => { const b = body(req); return fleetOps.commit(await user(req), String(b.previewId ?? ''), String(b.hash ?? '')); });
+  app.get('/api/fleet/vehicles/:id/refuel-explanation', async (req) => fleetOps.explainRefuel(await user(req), (req.params as any).id));
+
   // ---------------- القياس ----------------
   app.get('/api/metrics/journeys', async (req) => {
     const token = process.env.MIFTAH_METRICS_TOKEN;
     if (!cfg.demoMode && (!token || req.headers['x-metrics-token'] !== token)) throw new AppError(404, 'not_found', 'غير موجود');
     return journeyReport(ctx);
+  });
+  app.get('/api/metrics/assist', async (req) => {
+    const token = process.env.MIFTAH_METRICS_TOKEN;
+    if (!cfg.demoMode && (!token || req.headers['x-metrics-token'] !== token)) throw new AppError(404, 'not_found', 'غير موجود');
+    return { ...assistReport(ctx), status: assist.status() };
   });
 
   // ---------------- أدوات البيئة التجريبية ----------------
@@ -275,6 +325,13 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
     app.get('/api/dev/faults', async () => core.faults.list());
     app.post('/api/dev/faults', async (req) => { const b = body(req); core.faults.inject(String(b.op), b.mode, Number(b.times ?? 1), b.match); return core.faults.list(); });
     app.delete('/api/dev/faults', async () => { core.faults.clear(); return []; });
+    /** أعطال المزوّد المحاكى: none | slow | rate_limited | down | break_mid_stream | invalid_json */
+    app.post('/api/dev/ai-faults', async (req) => {
+      const b = body(req);
+      const i = Number(b.index ?? 0);
+      if (assist.demo[i]) assist.demo[i].fault = b.mode ?? 'none';
+      return assist.demo.map((d) => ({ model: d.model, fault: d.fault }));
+    });
   }
 
   // ---------------- الواجهة ----------------
@@ -286,5 +343,5 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
     });
   }
 
-  return { app, ctx, core, verification, journey, fleet, sessions };
+  return { app, ctx, core, verification, journey, fleet, sessions, assist, fleetOps };
 }

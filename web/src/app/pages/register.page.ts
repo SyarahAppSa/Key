@@ -8,9 +8,9 @@ import { Api, ApiError } from '../core/api';
   selector: 'app-register',
   imports: [RouterLink, FormsModule],
   template: `
-    <section class="hero">
+    <section class="hero hero-band">
       <div class="stack">
-        <span class="chip violet">تسجيل الشركات</span>
+        <span class="chip on-dark">تسجيل الشركات · سيارة آب</span>
         <h1>جهّز حساب شركتك وأسطولك</h1>
         <p class="muted">أرسل أوراق شركتك، وجهّز حسابك وأسطولك من محادثة واحدة.</p>
       </div>
@@ -47,8 +47,9 @@ import { Api, ApiError } from '../core/api';
     }
   `,
   styles: `
-    .hero { padding: 24px 0 16px; }
-    .miftah { border-color: color-mix(in srgb, var(--violet) 35%, var(--line)); }
+    .hero { margin-bottom: 16px; }
+    .chip.on-dark { background: rgba(255,255,255,.12); color: #fff; align-self: flex-start; }
+    .miftah { border-color: color-mix(in srgb, var(--brand) 35%, var(--line)); }
     .pilot { margin-top: 16px; }
     ul { margin: 0; padding-inline-start: 18px; }
   `,

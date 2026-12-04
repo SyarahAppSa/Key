@@ -43,7 +43,8 @@ npm run build && npm start
 
 | الأمر | ما يغطيه |
 |---|---|
-| `npm test` | ٣٨ اختبار وحدة وتكامل: قواعد الاستخراج والحدود واللوحات، الحفظ ومنع التكرار، الصلاحيات، الرموز، الملفات غير الموثوقة، Excel، السائقون |
+| `npm test` | ٧١ اختبار وحدة وتكامل: قواعد الاستخراج والحدود واللوحات، الحفظ ومنع التكرار، الصلاحيات، الرموز، الملفات غير الموثوقة، Excel، السائقون، طبقة النماذج والتحويل الاحتياطي (ضد خادم OpenAI/Claude وهمي في `server/test/fake-llm.ts`)، والمرحلة الثالثة |
+| `npm run ai:eval -w server` | مقارنة المزوّدين على ١٥ حوارًا اصطناعيًا (اختبار القبول ١٤). يكتب `docs/AI_EVAL.md`. يستدعي المزوّدين الفعليين فقط إن وُجدت مفاتيحهم، ويكلّف مالًا |
 | `npm run e2e` | رحلة كاملة على جوال (iPhone 13) ضد خادم يعمل على `BASE_URL` (الافتراضي `http://localhost:8080`). اللقطات والتقرير في `e2e/artifacts/` |
 | `npm run demo:data` | يعيد توليد المستندات وملفات Excel الاصطناعية في `demo/` |
 
@@ -81,6 +82,39 @@ npm run build && npm start
 | `JOURNEY_TARGET_SECONDS` | `60` | هدف زمن الرحلة في القياس |
 | `MIFTAH_METRICS_TOKEN` | *(فارغ)* | خارج وضع العرض لا تُتاح `/api/metrics/journeys` إلا بهذه الترويسة `x-metrics-token` |
 | `DEMO_LATENCY_MS` | `120` | تأخير محاكاة خدمات سيارة آب |
+| `RETENTION_EXCEL_UPLOAD_DAYS` | `7` | تفريغ صفوف ملفات Excel المرفوعة |
+| `RETENTION_PREVIEW_DAYS` | `7` | تفريغ محتوى المعاينات بعد انتهائها |
+
+### مزوّدو النماذج
+
+| المتغير | الافتراضي | الوصف |
+|---|---|---|
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | *(فارغ)* | **من مدير الأسرار فقط**، ومشروع منفصل للاختبار وآخر للإنتاج. لا تُكتب في ملفات أو سجلات |
+| `OPENAI_MODEL` | `gpt-5-mini` | يُتحقق من الاسم المتاح في حساب OpenAI قبل التشغيل |
+| `ANTHROPIC_MODEL` | `claude-opus-5-5` | |
+| `ANTHROPIC_EFFORT` | `low` | جهد Claude (`low` يناسب استخراج النية بزمن قصير) |
+| `ANTHROPIC_SERVER_FALLBACKS` | `true` | التحويل الاحتياطي داخل منصة Claude عند ازدحام النموذج |
+| `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` | *(فارغ)* | لبوابة داخلية أو للاختبار |
+| `AI_PROVIDER_ORDER` | `openai,anthropic` | الأساسي ثم الاحتياطي. التبديل دون نشر |
+| `AI_DEMO_WHEN_NO_KEYS` | `true` | في وضع العرض وبلا مفاتيح يعمل مزوّدان محاكيان. خارج العرض بلا مفاتيح تعمل القواعد وحدها |
+| `AI_FIRST_TOKEN_TIMEOUT_MS` | `2500` | مهلة أول رمز قبل التحويل للاحتياطي |
+| `AI_TOTAL_TIMEOUT_MS` | `8000` | المهلة الكلية للطلب، تُحسب من بدايته وتشمل الاحتياطي |
+| `AI_FALLBACK_ENABLED` / `AI_FALLBACK_TASKS` | `true` / `intent` | سياسة التحويل لكل مهمة |
+| `AI_BREAKER_FAILURES` / `AI_BREAKER_WINDOW_MS` / `AI_BREAKER_COOLDOWN_MS` | `3` / `60000` / `30000` | قاطع الدائرة لكل مزوّد |
+| `AI_PRICE_*_INPUT` / `AI_PRICE_*_OUTPUT` | Claude ٤/٢٠، OpenAI ٠ | دولار لكل مليون رمز لحساب التكلفة. **اضبط أسعار OpenAI** من صفحة أسعارها |
+| `AI_DAILY_COST_CAP_USD` | `25` | سقف يومي؛ بعده تعمل القواعد وحدها |
+| `AI_MAX_REQ_PER_SESSION_MIN` | `20` | حد الطلبات لكل جلسة بالدقيقة |
+| `AI_MAX_OUTPUT_TOKENS` | `4096` | |
+
+**ماذا يُرسل للمزوّد:** نص رسالة العميل بعد الحجب (الرمز، المفاتيح، البريد، الجوال، الآيبان، الضريبي، السجل، الهوية، واللوحات تُستبدل بمراجع مثل `P1` تُعاد على الخادم)، مع الخطوة والقيم المسموحة. لا مستندات ولا ملفات Excel ولا رموز تحقق. OpenAI بـ `store:false`. نفس الحجب على الاحتياطي. أي تسرب يوقف الطلب قبل الإرسال (`assertClean`).
+
+**حقن أعطال المزوّدين في العرض:**
+
+```bash
+curl -X POST -H 'x-miftah: 1' -H 'content-type: application/json' -d '{"provider":"demo-primary","fault":"rate_limited"}' http://localhost:8080/api/dev/ai-faults
+```
+
+الأعطال: `none`، `slow`، `rate_limited`، `down`، `break_mid_stream`، `invalid_json`. الحالة والقياس: `GET /api/assist/status` و`GET /api/metrics/assist` وصفحة «القياس».
 
 ## تشغيل الميزة وإيقافها
 
@@ -108,7 +142,7 @@ npm run db:rollback -w server
 npm run retention:sweep
 ```
 
-يُشغَّل يوميًا (cron أو مهمة مجدولة). يحذف ملفات المسودات المتروكة والمستندات المنتهية مدتها ويفرغ حقولها.
+يُشغَّل يوميًا (cron أو مهمة مجدولة). يحذف ملفات المسودات المتروكة والمستندات المنتهية مدتها ويفرغ حقولها، ويفرغ صفوف ملفات Excel والمعاينات المنتهية.
 
 ## ربط الخدمات الفعلية
 

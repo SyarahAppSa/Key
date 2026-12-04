@@ -41,8 +41,52 @@ export class Api {
   patch<T = any>(u: string, b: any) { return this.req<T>('PATCH', u, b); }
   del<T = any>(u: string) { return this.req<T>('DELETE', u); }
   upload<T = any>(u: string, file: File) { const f = new FormData(); f.append('file', file, file.name); return this.req<T>('POST', u, f); }
+  /**
+   * محادثة بالبث (SSE عبر fetch لأن الطلب POST): ack فوري ثم delta ثم result.
+   * الإلغاء (مغادرة الصفحة أو رسالة جديدة) يقطع الاتصال فيلغي الخادم طلب المزوّد.
+   */
+  stream(text: string, step: string, on: { ack?: (x: any) => void; delta?: (t: string) => void; result?: (x: AssistResult) => void; error?: (m: string) => void }) {
+    const ac = new AbortController();
+    const t0 = performance.now();
+    const done = (async () => {
+      try {
+        const res = await fetch('/api/assist/stream', { method: 'POST', credentials: 'same-origin', signal: ac.signal, headers: { 'x-miftah': '1', 'content-type': 'application/json' }, body: JSON.stringify({ text, step }) });
+        if (!res.ok || !res.body) { let m = 'تعذر الرد الآن، أعد المحاولة.'; try { m = (await res.json())?.error?.message ?? m; } catch {} on.error?.(m); return; }
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += value;
+          let i: number;
+          while ((i = buf.indexOf('\n\n')) >= 0) {
+            const blk = buf.slice(0, i); buf = buf.slice(i + 2);
+            const ev = /^event: (.*)$/m.exec(blk)?.[1];
+            const data = /^data: (.*)$/m.exec(blk)?.[1];
+            const d = data ? JSON.parse(data) : null;
+            if (ev === 'ack') on.ack?.({ ...d, clientAckMs: Math.round(performance.now() - t0) });
+            else if (ev === 'delta') on.delta?.(d.text);
+            else if (ev === 'result') on.result?.({ ...d, clientTotalMs: Math.round(performance.now() - t0) });
+            else if (ev === 'error') on.error?.(d.message);
+          }
+        }
+      } catch (e: any) {
+        if (e?.name !== 'AbortError') on.error?.('انقطع الاتصال. طلبك محفوظ، أعد المحاولة.');
+      }
+    })();
+    return { abort: () => ac.abort(), done };
+  }
   async loadConfig() { this.config.set(await this.get('/api/config/public')); return this.config(); }
 }
+
+export type AssistCard =
+  | { card: 'policy'; policy: any; errors: string[]; questions: string[]; summary?: string }
+  | { card: 'change_limits'; branchId: string | null; vehicleIds: string[]; policy: any; errors: string[] }
+  | { card: 'move_vehicles'; vehicleIds: string[]; targetBranchId: string | null; errors: string[] }
+  | { card: 'refuel_failure'; vehicleId: string | null; errors: string[] }
+  | { card: 'open'; target: 'vehicle' | 'excel' | 'drivers' | 'status' | 'classic' | 'support' | 'help' }
+  | { card: 'none' };
+export type AssistResult = { ref: string; intent: string; reply: string; card: AssistCard; source: 'model' | 'rules'; servedBy: string | null; fallbackUsed: boolean; interrupted: boolean; firstUsefulMs: number | null; totalMs: number; clientTotalMs?: number };
 
 export const AR = (n: number | string) => String(n).replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[+d]);
 export const plural = (n: number, one: string, two: string, few: string, many: string) => (n === 1 ? one : n === 2 ? two : n >= 3 && n <= 10 ? `${AR(n)} ${few}` : `${AR(n)} ${many}`);

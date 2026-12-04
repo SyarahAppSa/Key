@@ -51,6 +51,15 @@ export type Branch = { id: string; accountId: string; code: string; name: string
 export type Vehicle = { id: string; accountId: string; branchId: string; plateKey: string; plateDisplay: string; status: 'pending_policy' | 'active' | 'inactive'; policy: FuelPolicy | null };
 export type Driver = { id: string; accountId: string; name: string; phone: string; inviteStatus: 'pending' | 'accepted' | 'not_required' };
 
+/** عملية تعبئة من سجل النظام (للتفسير فقط) */
+export type FuelTransaction = {
+  id: string; vehicleId: string; at: number; station: string; fuelType: string; requested: { value: number; unit: string };
+  status: 'approved' | 'declined';
+  reason?: 'limit_reached' | 'vehicle_inactive' | 'fuel_type_mismatch' | 'no_policy' | 'station_not_supported' | 'unknown';
+  /** الاستهلاك ضمن الدورية الحالية وقت العملية */
+  usage?: { used: number; limit: number; unit: string; period: string };
+};
+
 export interface FleetPort {
   getCapabilities(accountId: string): Promise<FuelCapabilities & { maxDriversPerVehicle: number; plateRules: string }>;
   listBranches(accountId: string): Promise<Branch[]>;
@@ -66,6 +75,10 @@ export interface FleetPort {
   createDriver(accountId: string, d: { name: string; phone: string }, idempotencyKey: string): Promise<Driver>;
   vehicleDrivers(accountId: string, vehicleId: string): Promise<Driver[]>;
   linkDriver(accountId: string, driverId: string, vehicleId: string, opts: { replaceExisting: boolean }, idempotencyKey: string): Promise<{ linked: true; replaced: string[] }>;
+  /** نقل مركبة لفرع آخر؛ إن تجاوزت سياستها حد الفرع الجديد يرفض النظام إلا إذا مُررت سياسة بديلة معتمدة */
+  moveVehicle(accountId: string, vehicleId: string, targetBranchId: string, opts: { policy?: FuelPolicy | null }, idempotencyKey: string): Promise<Vehicle>;
+  /** سجل عمليات التعبئة للمركبة (الأحدث أولًا) */
+  listFuelTransactions(accountId: string, vehicleId: string, limit: number): Promise<FuelTransaction[]>;
   /** نتيجة عملية سابقة بمفتاحها (null = لم تُنفذ) */
   getOperation(idempotencyKey: string): Promise<{ result: any } | null>;
 }

@@ -14,7 +14,7 @@ import { Api } from './core/api';
       <span class="spacer"></span>
       @if (api.config()?.demoMode) {
         <span class="demo" role="status">بيئة تجريبية</span>
-        <button class="btn ghost small" (click)="toggleInbox()" [attr.aria-expanded]="inboxOpen()" aria-controls="inbox">رسائل الجوال التجريبية</button>
+        <button class="btn ghost small" (click)="toggleInbox()" [attr.aria-expanded]="inboxOpen()" aria-controls="inbox">رسائل الجوال</button>
       }
       <nav class="nav" aria-label="روابط">
         <a routerLink="/portal">البوابة</a>
@@ -33,14 +33,15 @@ import { Api } from './core/api';
     <main><router-outlet /></main>
   `,
   styles: `
-    .top { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--cream); position: sticky; top: 0; z-index: 20; flex-wrap: wrap; }
-    .brand { display: flex; align-items: center; gap: 8px; text-decoration: none; color: var(--plum); }
+    .top { display: flex; align-items: center; gap: 12px; padding: 10px 16px; color: #fff; background: linear-gradient(100deg, var(--night) 0%, #2e1b68 70%, var(--night-2) 100%); box-shadow: inset 0 -3px 0 var(--brand); position: sticky; top: 0; z-index: 20; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 8px; text-decoration: none; color: #fff; }
     .word { display: flex; flex-direction: column; line-height: 1.1; }
-    .word b { font-size: 1.25rem; } .word small { color: var(--mauve); font-size: 0.75rem; }
-    .demo { background: var(--warn-soft); color: var(--warn); border: 1px dashed var(--warn); padding: 2px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; }
-    .nav { display: flex; gap: 14px; font-size: 0.95rem; }
+    .word b { font-size: 1.25rem; } .word small { color: #d8ccff; font-size: 0.75rem; }
+    .demo { background: var(--warn-soft); color: var(--warn); border: 1px dashed #f0b44c; padding: 2px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; }
+    .nav { display: flex; gap: 14px; font-size: 0.95rem; } .nav a { color: #fff; text-decoration: none; opacity: .9; } .nav a:hover { opacity: 1; text-decoration: underline; }
+    .top .btn.ghost { color: #fff; } .top .btn.ghost:hover:not(:disabled) { background: rgba(255,255,255,.12); }
     .inbox { position: fixed; inset-inline-start: 12px; top: 64px; width: min(360px, calc(100vw - 24px)); max-height: 70vh; overflow: auto; z-index: 30; }
-    .msg { border-top: 1px solid var(--cream-2); padding: 8px 0; } .body { white-space: pre-line; }
+    .msg { border-top: 1px solid var(--bg-2); padding: 8px 0; } .body { white-space: pre-line; }
     main { max-width: 1100px; margin: 0 auto; padding: 16px; }
     @media (max-width: 560px) { .nav { width: 100%; } }
   `,

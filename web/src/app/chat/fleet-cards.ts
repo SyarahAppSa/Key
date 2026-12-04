@@ -240,7 +240,7 @@ type Ex = { type: 'branch' | 'vehicle'; target: string; text: string; policy?: P
       <mft-batch [batchId]="batchId()" (finished)="done.emit($event)" />
     }
   `,
-  styles: `.ex { border: 1px solid var(--cream-2); border-radius: 12px; padding: 8px; } .mini { min-height: 34px; padding: 4px 8px; min-width: 110px; } tr.bad td { background: #fffaf3; } .err-t { color: var(--err); }`,
+  styles: `.ex { border: 1px solid var(--bg-2); border-radius: 12px; padding: 8px; } .mini { min-height: 34px; padding: 4px 8px; min-width: 110px; } tr.bad td { background: var(--err-soft); } .err-t { color: var(--err); }`,
 })
 export class ExcelVehiclesCard {
   api = inject(Api);

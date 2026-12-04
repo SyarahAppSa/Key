@@ -2,14 +2,16 @@ import { Component, inject, signal, OnInit, computed } from '@angular/core';
 import { Api, AR, type Caps, type Me } from '../core/api';
 import { Thread, type Msg } from '../chat/thread';
 import { VehicleCard, ExcelVehiclesCard, DriversCard } from '../chat/fleet-cards';
+import { LimitsCard, MoveCard, RefuelCard } from '../chat/ops-cards';
+import { streamInto } from '../chat/stream';
 
-type Mode = null | 'vehicle' | 'excel' | 'drivers';
+type Mode = null | 'vehicle' | 'excel' | 'drivers' | 'limits' | 'move' | 'refuel';
 const ROLE: Record<string, string> = { owner: 'مالك الحساب', admin: 'مدير', branch_manager: 'مدير فرع', viewer: 'اطلاع فقط' };
 
 /** البوابة: عند دخول العميل القائم يُفتح «مفتاح» بصلاحياته الحالية مباشرة */
 @Component({
   selector: 'app-portal',
-  imports: [Thread, VehicleCard, ExcelVehiclesCard, DriversCard],
+  imports: [Thread, VehicleCard, ExcelVehiclesCard, DriversCard, LimitsCard, MoveCard, RefuelCard],
   template: `
     @if (loading()) { <div class="row"><span class="spinner"></span> تحميل…</div> }
     @else if (!me()?.user) {
@@ -34,7 +36,7 @@ const ROLE: Record<string, string> = { owner: 'مالك الحساب', admin: '�
             <tbody>
               @for (v of ov()?.vehicles ?? []; track v.id) {
                 <tr><td>{{ v.plateDisplay }}</td><td>{{ branchName(v.branchId) }}</td>
-                  <td><span class="chip {{ v.status === 'active' ? 'ok' : 'warn' }}">{{ v.status === 'active' ? 'مفعّلة' : v.status === 'pending_policy' ? 'بانتظار السياسة' : v.status }}</span></td>
+                  <td><span class="chip {{ v.status === 'active' ? 'ok' : 'warn' }}">{{ v.status === 'active' ? 'مفعّلة' : v.status === 'pending_policy' ? 'بانتظار السياسة' : v.status === 'inactive' ? 'موقوفة' : v.status }}</span></td>
                   <td class="small">{{ policyText(v.policy) }}</td></tr>
               } @empty { <tr><td colspan="4" class="muted">لا توجد مركبات بعد.</td></tr> }
             </tbody>
@@ -47,19 +49,27 @@ const ROLE: Record<string, string> = { owner: 'مالك الحساب', admin: '�
             <div class="row">
               <img src="brand/miftah-mark.svg" width="28" height="28" alt="" /><h2 style="margin:0">مفتاح</h2>
             </div>
-            <mft-thread [messages]="msgs()" (said)="onText($event)" placeholder="مثال: أبي أضيف مركبات من ملف">
-              @if (!u.canWrite) { <p class="note warn">صلاحيتك اطلاع فقط. تقدر تسأل عن الأسطول، والإضافة والتعديل تحتاج صلاحية تنفيذ.</p> }
-              @else if (!mode() || finished()) {
-                <div class="row">
-                  <button class="btn secondary" (click)="open('vehicle')">أضف مركبة</button>
-                  <button class="btn secondary" (click)="open('excel')">استورد مركبات من Excel</button>
-                  <button class="btn secondary" (click)="open('drivers')">أضف سائقًا</button>
+            <mft-thread [messages]="msgs()" (said)="onText($event)" placeholder="مثال: غيّر حد مركبات فرع الرياض إلى ١٥٠ لتر أسبوعيًا">
+              @if (!u.canWrite) { <p class="note warn">صلاحيتك اطلاع فقط. تقدر تسأل عن الأسطول وسبب تعذر التعبئة، والإضافة والتعديل تحتاج صلاحية تنفيذ.</p> }
+              @if (!mode() || finished()) {
+                <div class="row quick">
+                  @if (u.canWrite) {
+                    <button class="btn secondary" (click)="open('vehicle')">أضف مركبة</button>
+                    <button class="btn secondary" (click)="open('excel')">استورد من Excel</button>
+                    <button class="btn secondary" (click)="open('drivers')">أضف سائقًا</button>
+                    <button class="btn secondary" (click)="open('limits')">عدّل الحدود</button>
+                    <button class="btn secondary" (click)="open('move')">انقل مركبات</button>
+                  }
+                  <button class="btn secondary" (click)="open('refuel')">ليش ما عبّت؟</button>
                 </div>
               }
               @if (caps(); as c) {
                 @if (mode() === 'vehicle') { <mft-vehicle [caps]="c" [branches]="writable()" (done)="done($event)" /> }
                 @if (mode() === 'excel') { <mft-excel-vehicles [caps]="c" [branches]="writable()" (done)="done($event)" /> }
                 @if (mode() === 'drivers') { <mft-drivers [vehicles]="ov()?.vehicles ?? []" (done)="done($event)" /> }
+                @if (mode() === 'limits') { <mft-limits [caps]="c" [branches]="ov()?.branches ?? []" [vehicles]="ov()?.vehicles ?? []" [initial]="initial()" (done)="opsDone($event)" /> }
+                @if (mode() === 'move') { <mft-move [branches]="ov()?.branches ?? []" [vehicles]="ov()?.vehicles ?? []" [initial]="initial()" (done)="opsDone($event)" /> }
+                @if (mode() === 'refuel') { <mft-refuel [vehicles]="ov()?.vehicles ?? []" [initialVehicleId]="initial()?.vehicleId ?? null" (action)="refuelAction($event)" /> }
                 @if (mode()) { <button class="btn ghost" (click)="mode.set(null)">إغلاق البطاقة</button> }
               }
             </mft-thread>
@@ -70,7 +80,8 @@ const ROLE: Record<string, string> = { owner: 'مالك الحساب', admin: '�
   `,
   styles: `
     .user { text-align: start; display: flex; flex-direction: column; gap: 2px; cursor: pointer; font: inherit; color: inherit; margin-bottom: 8px; width: 100%; }
-    .user:hover { border-color: var(--violet); }
+    .user:hover { border-color: var(--brand); }
+    .quick .btn { min-height: 40px; padding: 6px 14px; }
     .head { margin-bottom: 12px; } .head h1 { margin: 0 0 4px; }
     .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; align-items: start; }
     @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } .fleet { order: 2; } }
@@ -84,7 +95,8 @@ export class PortalPage implements OnInit {
   loading = signal(true);
   mode = signal<Mode>(null);
   finished = signal(false);
-  open(m: Mode) { this.finished.set(false); this.mode.set(null); queueMicrotask(() => this.mode.set(m)); }
+  initial = signal<any>(null);
+  open(m: Mode, init: any = null) { this.finished.set(false); this.mode.set(null); this.initial.set(init); queueMicrotask(() => this.mode.set(m)); }
   msgs = signal<Msg[]>([]);
   role = ROLE; ar = AR;
   private seq = 0;
@@ -97,7 +109,7 @@ export class PortalPage implements OnInit {
       this.me.set(await this.api.get('/api/me'));
       if (this.me()?.user) {
         this.ov.set(await this.api.get('/api/fleet/overview').catch(() => null));
-        if (!this.msgs().length) this.say(`أهلًا ${this.me()!.user!.name.split(' ')[0]}. أقدر أضيف مركبات بسياسة وقودها، أستورد أسطولك من Excel، وأضيف السائقين وأربطهم — حسب صلاحياتك.`);
+        if (!this.msgs().length) this.say(`أهلًا ${this.me()!.user!.name.split(' ')[0]}. أقدر أضيف مركبات بسياسة وقودها، أستورد أسطولك من Excel، أضيف السائقين، أعدّل الحدود، أنقل المركبات بين الفروع، وأشرح ليش مركبة ما قدرت تعبي — حسب صلاحياتك.`);
       } else if (this.api.config()?.demoMode !== false) this.users.set(await this.api.get('/api/demo/users').catch(() => []));
     } finally { this.loading.set(false); }
   }
@@ -115,18 +127,40 @@ export class PortalPage implements OnInit {
     this.ov.set(await this.api.get('/api/fleet/overview'));
     if (b.counts.saved) this.say(b.kind === 'vehicles' ? `حدّثت الأسطول: ${AR(b.counts.saved)} مركبة محفوظة.` : `أُضيف ${AR(b.counts.saved)} سائق وتم الربط.`, 'ok');
   }
+  async opsDone(r: { kind: 'limits' | 'move'; saved: number; failed: number }) {
+    this.ov.set(await this.api.get('/api/fleet/overview'));
+    const what = r.kind === 'limits' ? 'تحديث حد' : 'نقل';
+    this.say(r.failed ? `تم ${what} ${AR(r.saved)} مركبة، و${AR(r.failed)} تحتاج إعادة محاولة.` : `تم ${what} ${AR(r.saved)} مركبة.`, r.failed ? 'warn' : 'ok');
+  }
+  refuelAction(a: { type: 'change_limits' | 'support'; vehicleId: string }) {
+    if (a.type === 'change_limits') this.open('limits', { vehicleIds: [a.vehicleId] });
+    else this.say('شارك مرجع العملية الظاهر في البطاقة مع فريق الدعم ليراجعها معك.');
+  }
   async onText(t: string) {
     this.msgs.update((m) => [...m, { id: ++this.seq, from: 'user', text: t }]);
-    const r = await this.api.post('/api/assist/interpret', { text: t });
+    const r = await streamInto(this.api, this.msgs, () => ++this.seq, t, 'portal');
+    if (!r) return;
     const canWrite = this.me()?.user?.canWrite;
     const need = () => this.say('هذا يحتاج صلاحية تنفيذ على الفرع، وصلاحيتك الحالية اطلاع فقط.', 'warn');
-    switch (r.intent) {
-      case 'add_vehicle': canWrite ? this.open('vehicle') : need(); break;
-      case 'import_vehicles': canWrite ? this.open('excel') : need(); break;
-      case 'add_driver': case 'import_drivers': canWrite ? this.open('drivers') : need(); break;
-      case 'phase3': this.say('تعديل الحدود ونقل المركبات بين الفروع وتفسير تعذر التعبئة ضمن المرحلة الثالثة، وتُفعّل بعد اعتماد اختبارات المرحلتين الأولى والثانية.'); break;
-      case 'policy': this.say('افتح «أضف مركبة» أو «استورد مركبات» واكتب السياسة في خانة الجملة الواحدة، وأعرضها لك قبل الحفظ.'); break;
-      default: this.say('أقدر: أضيف مركبة، أستورد مركبات من Excel، أضيف سائقًا وأربطه بمركبة.');
+    const c = r.card;
+    switch (c.card) {
+      case 'open':
+        if (c.target === 'vehicle') canWrite ? this.open('vehicle') : need();
+        else if (c.target === 'excel') canWrite ? this.open('excel') : need();
+        else if (c.target === 'drivers') canWrite ? this.open('drivers') : need();
+        break;
+      case 'policy': canWrite ? this.open('vehicle') : need(); break;
+      case 'change_limits':
+        if (!canWrite) { need(); break; }
+        for (const e of c.errors) this.say(e, 'warn');
+        this.open('limits', { branchId: c.branchId, vehicleIds: c.vehicleIds, policy: c.policy });
+        break;
+      case 'move_vehicles':
+        if (!canWrite) { need(); break; }
+        for (const e of c.errors) this.say(e, 'warn');
+        this.open('move', { vehicleIds: c.vehicleIds, targetBranchId: c.targetBranchId });
+        break;
+      case 'refuel_failure': this.open('refuel', { vehicleId: c.vehicleId }); break;
     }
   }
 }

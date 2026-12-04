@@ -41,11 +41,11 @@ const DOC_STATUS: Record<string, [string, string]> = { read: ['تمت القرا
     </div>
   `,
   styles: `
-    .drop { border: 2px dashed color-mix(in srgb, var(--violet) 40%, var(--line)); border-radius: 14px; padding: 22px; text-align: center; cursor: pointer; background: var(--cream); display: block; }
-    .drop.over { background: var(--violet-soft); }
+    .drop { border: 2px dashed color-mix(in srgb, var(--brand) 40%, var(--line)); border-radius: 14px; padding: 22px; text-align: center; cursor: pointer; background: var(--bg); display: block; }
+    .drop.over { background: var(--brand-soft); }
     .drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
     .docs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-    .doc { border: 1px solid var(--cream-2); border-radius: 12px; padding: 10px; display: flex; gap: 8px; align-items: center; }
+    .doc { border: 1px solid var(--bg-2); border-radius: 12px; padding: 10px; display: flex; gap: 8px; align-items: center; }
     .doc.stack { align-items: stretch; gap: 4px; }
     .name { font-weight: 500; overflow-wrap: anywhere; }
   `,
@@ -150,9 +150,9 @@ const STATUS: Record<string, [string, string]> = { ok: ['', ''], needs_review: [
     </div>
   `,
   styles: `
-    .grp { border: 0; padding: 0; margin: 0; } legend { font-weight: 700; margin-bottom: 8px; color: var(--mauve); }
+    .grp { border: 0; padding: 0; margin: 0; } legend { font-weight: 700; margin-bottom: 8px; color: var(--ink-2); }
     .fld { display: flex; flex-direction: column; gap: 4px; }
-    .auth { border-top: 1px solid var(--cream-2); padding-top: 12px; }
+    .auth { border-top: 1px solid var(--bg-2); padding-top: 12px; }
     .choice.small { font-size: 0.85rem; min-height: 34px; padding: 4px 10px; }
   `,
 })
@@ -221,16 +221,16 @@ export class ReviewCard {
   imports: [FormsModule],
   template: `
     <form class="card stack" (ngSubmit)="check()" aria-labelledby="otp-h">
-      <h3 id="otp-h">أدخل رمز التحقق</h3>
+      <h3 id="otp-h">{{ channel() === 'email' ? 'تحقق من بريدك الإلكتروني' : 'أدخل رمز التحقق' }}</h3>
       <p class="muted small">أرسلنا الرمز إلى <span class="num">{{ challenge()?.sentTo }}</span>. اكتبه في خانة التحقق.</p>
       <label class="sr-only" for="otp">رمز التحقق</label>
-      <input id="otp" name="otp" class="otp ltr" [(ngModel)]="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="••••••" data-testid="otp-input" />
+      <input id="otp" name="otp" class="otp ltr" [(ngModel)]="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="••••••" [attr.data-testid]="channel() === 'email' ? 'otp-email-input' : 'otp-input'" />
       @if (msg()) { <p class="note err" role="alert">{{ msg() }}</p> }
-      <button class="btn block" type="submit" [disabled]="code.length < 6 || busy()">@if (busy()) { <span class="spinner"></span> } تحقق وافتح الحساب</button>
+      <button class="btn block" type="submit" [disabled]="code.length < 6 || busy()">@if (busy()) { <span class="spinner"></span> } {{ channel() === 'email' ? 'تحقق من البريد' : 'تحقق وافتح الحساب' }}</button>
       <div class="row">
         <button type="button" class="btn ghost small" (click)="resend()" [disabled]="wait() > 0">{{ wait() > 0 ? 'إعادة الإرسال بعد ' + ar(wait()) + ' ث' : 'أعد إرسال الرمز' }}</button>
         <span class="spacer"></span>
-        <button type="button" class="btn ghost small" (click)="changeNumber.emit()">تعديل رقم الجوال</button>
+        <button type="button" class="btn ghost small" (click)="changeNumber.emit()">{{ channel() === 'email' ? 'تعديل البريد' : 'تعديل رقم الجوال' }}</button>
       </div>
     </form>
   `,
@@ -240,6 +240,8 @@ export class OtpCard implements OnDestroy {
   api = inject(Api);
   draft = input.required<DraftView>();
   challenge = input<{ challengeId: string; resendAfter: number; sentTo: string } | null>(null);
+  /** sms للجوال، email عندما تشترط سياسة التسجيل التحقق من البريد */
+  channel = input<'sms' | 'email'>('sms');
   verified = output<DraftView>();
   changeNumber = output<void>();
   newChallenge = output<any>();
@@ -257,7 +259,7 @@ export class OtpCard implements OnDestroy {
     if (!c) return;
     this.busy.set(true); this.msg.set('');
     try {
-      const r = await this.api.post(`/api/drafts/${this.draft().id}/verification/check`, { channel: 'sms', challengeId: c.challengeId, code: this.code });
+      const r = await this.api.post(`/api/drafts/${this.draft().id}/verification/check`, { channel: this.channel(), challengeId: c.challengeId, code: this.code });
       this.code = '';
       if (r.verified) this.verified.emit(r.draft); else this.msg.set(r.message);
     } catch (e) { this.msg.set((e as ApiError).message); }
@@ -265,7 +267,7 @@ export class OtpCard implements OnDestroy {
   }
   async resend() {
     this.msg.set('');
-    try { this.newChallenge.emit(await this.api.post(`/api/drafts/${this.draft().id}/verification/send`, { channel: 'sms' })); }
+    try { this.newChallenge.emit(await this.api.post(`/api/drafts/${this.draft().id}/verification/send`, { channel: this.channel() })); }
     catch (e) { const er = e as ApiError; this.msg.set(er.message); if (er.details?.retryAfter) this.countdown(er.details.retryAfter); }
   }
 }

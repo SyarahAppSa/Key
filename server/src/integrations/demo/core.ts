@@ -11,7 +11,7 @@ import type { FuelPolicy } from '../../domain/policy.js';
 import {
   AmbiguousOutcomeError, BusinessRuleError, TransientError,
   type Branch, type Driver, type FleetPort, type IdentityPort, type PortalUser, type RegisterCompanyRequest,
-  type RegisterCompanyResult, type RegistrationPort, type Vehicle, type CompanyRegistryRecord,
+  type RegisterCompanyResult, type RegistrationPort, type Vehicle, type CompanyRegistryRecord, type FuelTransaction,
 } from '../ports.js';
 
 type FaultMode = 'fail' | 'timeout_after_commit' | 'business';
@@ -125,6 +125,15 @@ export class DemoCore {
     veh('VH-1', 'ACC-DEMO-1', 'BR-RUH', 'ABJ1234', 'ا ب ح 1234', { fuelType: 'diesel', value: 60, unit: 'liter', period: 'daily' });
     veh('VH-2', 'ACC-DEMO-1', 'BR-JED', 'DRS5678', 'د ر س 5678', { fuelType: '91', value: 300, unit: 'sar', period: 'weekly' });
     veh('VH-3', 'ACC-RUWAD', 'BR-RW-HQ', 'KLZ9999', 'ك ل م 9999', { fuelType: 'diesel', value: 80, unit: 'liter', period: 'daily' });
+    veh('VH-4', 'ACC-DEMO-1', 'BR-DMM', 'TEN4321', 'ط ع ن 4321', { fuelType: 'diesel', value: 50, unit: 'liter', period: 'daily' });
+    const v4 = this.get<Vehicle>('vehicle', 'VH-4')!; this.put('vehicle', 'VH-4', 'ACC-DEMO-1', 'TEN4321', { ...v4, status: 'inactive' });
+    // سجل تعبئة اصطناعي لتفسير التعذر
+    const day = 86_400_000, now = Date.now();
+    const tx = (id: string, a: string, t: FuelTransaction) => this.put('fueltx', id, a, id, t);
+    tx('TX-1', 'ACC-DEMO-1', { id: 'TX-1', vehicleId: 'VH-1', at: now - day - 3 * 3600_000, station: 'محطة الدائري الشمالي', fuelType: 'diesel', requested: { value: 40, unit: 'liter' }, status: 'approved', usage: { used: 40, limit: 60, unit: 'liter', period: 'daily' } });
+    tx('TX-2', 'ACC-DEMO-1', { id: 'TX-2', vehicleId: 'VH-1', at: now - day - 3600_000, station: 'محطة طريق الخرج', fuelType: 'diesel', requested: { value: 30, unit: 'liter' }, status: 'declined', reason: 'limit_reached', usage: { used: 40, limit: 60, unit: 'liter', period: 'daily' } });
+    tx('TX-3', 'ACC-DEMO-1', { id: 'TX-3', vehicleId: 'VH-2', at: now - 5 * 3600_000, station: 'محطة التحلية', fuelType: 'diesel', requested: { value: 50, unit: 'liter' }, status: 'declined', reason: 'fuel_type_mismatch' });
+    tx('TX-4', 'ACC-DEMO-1', { id: 'TX-4', vehicleId: 'VH-4', at: now - 2 * 3600_000, station: 'محطة الكورنيش', fuelType: 'diesel', requested: { value: 20, unit: 'liter' }, status: 'declined', reason: 'vehicle_inactive' });
     this.put('driver', 'DR-1', 'ACC-DEMO-1', '+966500000101', { id: 'DR-1', accountId: 'ACC-DEMO-1', name: 'سعيد اليامي', phone: '+966500000101', inviteStatus: 'accepted' });
     this.put('link', 'VH-1', 'ACC-DEMO-1', 'VH-1', { vehicleId: 'VH-1', driverIds: ['DR-1'] });
   }
@@ -226,6 +235,21 @@ export class DemoCore {
       this.put('link', vid, a, vid, l);
       return { linked: true as const, replaced };
     }),
+    moveVehicle: async (a, vid, target, opts, key) => {
+      const v0 = this.get<Vehicle>('vehicle', vid);
+      return this.idempotent('moveVehicle', key, v0?.plateKey ?? vid, () => {
+        const v = this.get<Vehicle>('vehicle', vid);
+        const br = this.get<Branch>('branch', target);
+        if (!v || v.accountId !== a) throw new BusinessRuleError('VEHICLE_NOT_FOUND', 'المركبة غير موجودة');
+        if (!br || br.accountId !== a) throw new BusinessRuleError('BRANCH_NOT_FOUND', 'الفرع غير موجود');
+        const pol = opts.policy ?? v.policy;
+        const max = pol ? br.maxLimits?.[pol.unit]?.[pol.period] : undefined;
+        if (pol && max !== undefined && pol.value > max) throw new BusinessRuleError('BRANCH_LIMIT', `سياسة المركبة تتجاوز الحد الأعلى المعتمد في ${br.name} (${max})`);
+        return this.put('vehicle', v.id, a, v.plateKey, { ...v, branchId: target, policy: pol });
+      });
+    },
+    listFuelTransactions: async (a, vid, limit) =>
+      this.all<FuelTransaction>('fueltx', a).filter((t) => t.vehicleId === vid).sort((x, y) => y.at - x.at).slice(0, limit),
     getOperation: async (key) => this.op(key),
   };
 }

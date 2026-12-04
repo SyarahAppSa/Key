@@ -2,6 +2,7 @@ import { Component, inject, signal, OnInit, computed } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Api, ApiError, AR, type Caps, type DraftView } from '../core/api';
 import { Thread, type Msg } from '../chat/thread';
+import { streamInto } from '../chat/stream';
 import { UploadCard, ReviewCard, OtpCard, ResumeCard } from '../chat/registration-cards';
 import { VehicleCard, ExcelVehiclesCard, DriversCard, type BranchOpt } from '../chat/fleet-cards';
 import { Progress } from './progress';
@@ -29,6 +30,9 @@ type Mode = null | 'vehicle' | 'excel' | 'drivers';
         @if (showReview()) { <mft-review [draft]="d" (updated)="setView($event)" (confirmed)="onChallenge($event)" /> }
         @if (d.next === 'verify_phone' && !editing()) {
           <mft-otp [draft]="d" [challenge]="challenge()" (verified)="verified($event)" (changeNumber)="editing.set(true)" (newChallenge)="onChallenge($event)" />
+        }
+        @if (d.next === 'verify_email') {
+          <mft-otp [draft]="d" channel="email" [challenge]="emailChallenge()" (verified)="emailVerified($event)" (changeNumber)="editing.set(true)" (newChallenge)="onEmailChallenge($event)" />
         }
         @if (d.next === 'submit' || d.next === 'submitting') {
           <div class="card row"><span class="spinner"></span> نفتح حسابك عبر خدمة التسجيل…
@@ -85,6 +89,7 @@ export class MiftahPage implements OnInit {
   v = signal<DraftView | null>(null);
   msgs = signal<Msg[]>([]);
   challenge = signal<any>(null);
+  emailChallenge = signal<any>(null);
   editing = signal(false);
   resuming = signal(false);
   submitErr = signal('');
@@ -129,6 +134,7 @@ export class MiftahPage implements OnInit {
         break;
       }
       case 'verify_phone': if (initial && !this.challenge()) this.say('باقي التحقق من جوالك. اضغط «أعد إرسال الرمز» ليصلك رمز جديد.'); break;
+      case 'verify_email': if (!this.emailChallenge()) this.sendEmail(); break;
       case 'submit': this.submit(); break;
       case 'first_vehicle': this.say(`تم إنشاء حسابك (${nv.account?.accountId}). تبي تضيف أول مركبة؟`, 'ok'); this.loadFleet(); break;
       case 'pending_review': this.say(`استلمنا طلبك ${nv.account?.requestRef} وهو قيد المراجعة.`, 'warn'); break;
@@ -141,6 +147,13 @@ export class MiftahPage implements OnInit {
     this.challenge.set(c); this.editing.set(false);
     this.say(`أرسلنا الرمز إلى جوالك المنتهي بـ ${c.sentTo.slice(-2)}. أدخله في خانة التحقق.`);
   }
+  async sendEmail() {
+    const d = this.v(); if (!d) return;
+    try { this.onEmailChallenge(await this.api.post(`/api/drafts/${d.id}/verification/send`, { channel: 'email' })); }
+    catch (e) { this.say((e as ApiError).message, 'err'); }
+  }
+  onEmailChallenge(c: any) { this.emailChallenge.set(c); this.say(`سياسة التسجيل تتطلب تأكيد البريد. أرسلنا رمزًا إلى ${c.sentTo}.`); }
+  emailVerified(d: DraftView) { this.say('تم التحقق من بريدك.', 'ok'); this.setView(d); }
   verified(d: DraftView) { this.say('تم التحقق من جوالك.', 'ok'); this.setView(d); }
   async submit() {
     const d = this.v(); if (!d) return;
@@ -173,19 +186,26 @@ export class MiftahPage implements OnInit {
 
   async onText(t: string) {
     this.user(t);
-    const r = await this.api.post('/api/assist/interpret', { text: t });
     const d = this.v();
+    const r = await streamInto(this.api, this.msgs, () => ++this.seq, t, d?.next ?? 'register');
+    if (!r) return;
     const hasAccount = d?.account?.outcome === 'created' && d.account.accountStatus === 'active';
-    switch (r.intent) {
-      case 'registration_status': this.say(this.status()); break;
-      case 'add_vehicle': hasAccount ? this.open('vehicle') : this.say('نضيف المركبات بعد تفعيل الحساب. ' + this.status()); break;
-      case 'import_vehicles': hasAccount ? this.open('excel') : this.say('استيراد الأسطول يتاح بعد تفعيل الحساب.'); break;
-      case 'add_driver': case 'import_drivers': hasAccount ? this.open('drivers') : this.say('إضافة السائقين تتاح بعد تفعيل الحساب.'); break;
-      case 'classic_path': this.classic(); break;
-      case 'support': this.support(); break;
-      case 'phase3': this.say('تعديل الحدود ونقل المركبات وتفسير تعذر التعبئة ضمن المرحلة الثالثة، وتُفعّل بعد اعتماد اختبارات المرحلتين الأولى والثانية. تقدر تنفذها الآن من البوابة المعتادة.'); break;
-      case 'policy': this.say(hasAccount ? 'تمام، اكتبها في خانة «اكتبها بجملة واحدة» داخل بطاقة المركبة وأعرضها لك قبل الحفظ.' : 'نحدد سياسة الوقود بعد فتح الحساب مع أول مركبة.'); break;
-      default: this.say('أقدر أساعدك في: رفع أوراق الشركة ومراجعتها، فتح الحساب، إضافة مركبة وسياسة وقودها، استيراد الأسطول من Excel، وإضافة السائقين. اسألني «كم باقي من التسجيل؟» لأعرض حالتك.');
+    const c = r.card;
+    if (c.card === 'open') {
+      switch (c.target) {
+        case 'status': this.say(this.status()); break;
+        case 'vehicle': hasAccount ? this.open('vehicle') : this.say('نضيف المركبات بعد تفعيل الحساب. ' + this.status()); break;
+        case 'excel': hasAccount ? this.open('excel') : this.say('استيراد الأسطول يتاح بعد تفعيل الحساب.'); break;
+        case 'drivers': hasAccount ? this.open('drivers') : this.say('إضافة السائقين تتاح بعد تفعيل الحساب.'); break;
+        case 'classic': this.classic(); break;
+        case 'support': this.support(); break;
+        case 'help': this.say('أقدر أساعدك في: رفع أوراق الشركة ومراجعتها، فتح الحساب، إضافة مركبة وسياسة وقودها، استيراد الأسطول من Excel، وإضافة السائقين. اسألني «كم باقي من التسجيل؟» لأعرض حالتك.'); break;
+      }
+    } else if (c.card === 'change_limits' || c.card === 'move_vehicles' || c.card === 'refuel_failure') {
+      this.say(hasAccount ? 'تعديل الحدود ونقل المركبات وتفسير تعذر التعبئة متاحة في البوابة بصلاحياتك الحالية.' : 'هذا يتاح بعد فتح الحساب. ' + this.status());
+    } else if (c.card === 'policy') {
+      this.say(hasAccount ? 'افتح بطاقة المركبة وأعبّي لك السياسة، وتراجعها قبل الحفظ.' : 'نحدد سياسة الوقود بعد فتح الحساب مع أول مركبة.');
+      if (hasAccount) this.open('vehicle');
     }
   }
   status() {

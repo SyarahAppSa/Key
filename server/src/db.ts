@@ -45,6 +45,24 @@ CREATE TABLE audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, op_ref TEXT NOT NU
     down: `DROP TABLE audit_log; DROP TABLE journey_events; DROP TABLE uploads_excel; DROP TABLE batch_rows; DROP TABLE batches;
 DROP TABLE previews; DROP TABLE idempotency; DROP TABLE otp_challenges; DROP TABLE documents; DROP TABLE drafts; DROP TABLE sessions;`,
   },
+  {
+    id: 2,
+    up: `
+-- قياس استدعاءات المزوّدين: مراجع وتوقيتات واستهلاك فقط، بلا نص المحادثة أو المستندات
+CREATE TABLE ai_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, request_ref TEXT NOT NULL, task TEXT NOT NULL, provider TEXT NOT NULL,
+  model TEXT NOT NULL, outcome TEXT NOT NULL, attempt INTEGER NOT NULL, fallback INTEGER NOT NULL DEFAULT 0,
+  ttft_ms INTEGER, total_ms INTEGER NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0, at INTEGER NOT NULL);
+CREATE INDEX ai_calls_at ON ai_calls(at);
+-- زمن الإشارة وأول رد مفيد واكتمال الرد لكل طلب محادثة
+CREATE TABLE assist_requests (ref TEXT PRIMARY KEY, session_id TEXT, ack_ms INTEGER, first_useful_ms INTEGER, total_ms INTEGER,
+  served_by TEXT, fallback INTEGER NOT NULL DEFAULT 0, outcome TEXT NOT NULL, at INTEGER NOT NULL);
+-- عمليات المرحلة الثالثة (تعديل الحدود ونقل المركبات): معاينة ثم اعتماد صريح
+CREATE TABLE fleet_ops (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, user_id TEXT NOT NULL, kind TEXT NOT NULL,
+  preview_hash TEXT NOT NULL, status TEXT NOT NULL, results TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+`,
+    down: `DROP TABLE fleet_ops; DROP TABLE assist_requests; DROP TABLE ai_calls;`,
+  },
 ];
 
 export function openDb(file: string): DB {

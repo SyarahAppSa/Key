@@ -53,6 +53,36 @@ export function loadConfig(overrides: Partial<Record<string, string>> = {}) {
     retention: {
       abandonedDraftDays: num('RETENTION_ABANDONED_DRAFT_DAYS', 14),
       documentsAfterOpenDays: num('RETENTION_DOCUMENTS_AFTER_OPEN_DAYS', 30),
+      /** صفوف ملفات Excel المرفوعة (لوحات وجوالات السائقين) والمعاينات المنتهية */
+      excelUploadDays: num('RETENTION_EXCEL_UPLOAD_DAYS', 7),
+      previewDays: num('RETENTION_PREVIEW_DAYS', 7),
+    },
+    ai: {
+      /** ترتيب المزوّدين: الأول أساسي والثاني احتياطي. يُتجاهل أي مزوّد بلا مفتاح */
+      order: list('AI_PROVIDER_ORDER', ['openai', 'anthropic']) as ('openai' | 'anthropic')[],
+      openai: { apiKey: env.OPENAI_API_KEY || '', model: env.OPENAI_MODEL || 'gpt-5-mini', baseURL: env.OPENAI_BASE_URL || '' },
+      anthropic: {
+        apiKey: env.ANTHROPIC_API_KEY || '', model: env.ANTHROPIC_MODEL || 'claude-opus-5-5', baseURL: env.ANTHROPIC_BASE_URL || '',
+        effort: (env.ANTHROPIC_EFFORT || 'low') as 'low' | 'medium' | 'high',
+        /** إعادة الطلب على نموذج بديل داخل خادم Anthropic عند رفض السلامة */
+        serverFallbacks: bool('ANTHROPIC_SERVER_FALLBACKS', true),
+      },
+      /** في البيئة التجريبية وبلا مفاتيح: مزوّد محاكى بلا شبكة (يظهر كـ demo في القياس) */
+      demoWhenNoKeys: bool('AI_DEMO_WHEN_NO_KEYS', true),
+      firstTokenTimeoutMs: num('AI_FIRST_TOKEN_TIMEOUT_MS', 2500),
+      totalTimeoutMs: num('AI_TOTAL_TIMEOUT_MS', 8000),
+      maxOutputTokens: num('AI_MAX_OUTPUT_TOKENS', 4096),
+      fallbackEnabled: bool('AI_FALLBACK_ENABLED', true),
+      fallbackTasks: list('AI_FALLBACK_TASKS', ['intent']),
+      breaker: { failures: num('AI_BREAKER_FAILURES', 3), windowMs: num('AI_BREAKER_WINDOW_MS', 60_000), cooldownMs: num('AI_BREAKER_COOLDOWN_MS', 30_000) },
+      /** دولار لكل مليون رمز — حدّثها من صفحات الأسعار الرسمية */
+      pricing: {
+        openai: { input: num('AI_PRICE_OPENAI_INPUT', 0), output: num('AI_PRICE_OPENAI_OUTPUT', 0) },
+        anthropic: { input: num('AI_PRICE_ANTHROPIC_INPUT', 4), output: num('AI_PRICE_ANTHROPIC_OUTPUT', 20) },
+        demo: { input: 0, output: 0 },
+      },
+      dailyCostCapUsd: num('AI_DAILY_COST_CAP_USD', 25),
+      maxRequestsPerSessionPerMinute: num('AI_MAX_REQ_PER_SESSION_MIN', 20),
     },
     previewTtlMinutes: num('PREVIEW_TTL_MINUTES', 30),
     journeyTargetSeconds: num('JOURNEY_TARGET_SECONDS', 60),

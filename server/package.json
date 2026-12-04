@@ -10,14 +10,17 @@
     "retention:sweep": "tsx src/jobs/retention.ts",
     "db:migrate": "tsx src/jobs/migrate.ts up",
     "db:rollback": "tsx src/jobs/migrate.ts down",
-    "demo:data": "node scripts/generate-demo.mjs"
+    "demo:data": "node scripts/generate-demo.mjs",
+    "ai:eval": "tsx scripts/ai-eval.mts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@fastify/cookie": "^11.1.5",
     "@fastify/multipart": "^10.1.9",
     "@fastify/static": "^11.0.0",
     "exceljs": "^4.4.0",
     "fastify": "^5.12.8",
+    "openai": "^7.69.0",
     "pdfjs-dist": "^4.10.38",
     "zod": "^4.6.7"
   },

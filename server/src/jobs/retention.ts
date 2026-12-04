@@ -20,5 +20,9 @@ const opened = (db.prepare('SELECT id FROM drafts WHERE account IS NOT NULL AND 
 const files = purgeDocs([...abandoned, ...opened]);
 for (const id of abandoned) db.prepare("UPDATE drafts SET fields='{}', extras='{}', status='purged' WHERE id=?").run(id);
 db.prepare('DELETE FROM otp_challenges WHERE created_at < ?').run(now - day);
+// ملفات Excel: نحذف الصفوف (بيانات السائقين واللوحات) ونبقي البصمة والعدد للتدقيق
+const excel = db.prepare("UPDATE uploads_excel SET rows='[]' WHERE created_at < ? AND rows <> '[]'").run(now - cfg.retention.excelUploadDays * day).changes;
+// المعاينات المنتهية: نحذف المحتوى ونبقي المعرّف والبصمة لربط الدفعات المنفذة
+const previews = db.prepare("UPDATE previews SET payload='{}' WHERE expires_at < ? AND payload <> '{}'").run(now - cfg.retention.previewDays * day).changes;
 db.prepare('DELETE FROM sessions WHERE last_seen < ?').run(now - 30 * day);
-console.log(JSON.stringify({ abandonedDraftsPurged: abandoned.length, documentsDeleted: files }));
+console.log(JSON.stringify({ abandonedDraftsPurged: abandoned.length, documentsDeleted: files, excelUploadsCleared: excel, previewsCleared: previews }));
