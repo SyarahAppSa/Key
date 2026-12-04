@@ -1,0 +1,7 @@
+**/node_modules
+**/dist
+data
+e2e/artifacts
+.angular
+web/.angular
+.git
