@@ -18,7 +18,7 @@ const page = await ctx.newPage();
 page.on('pageerror', e => { console.error('page error', e.message); process.exitCode = 1; });
 const shot = n => page.screenshot({ path: path.join(SHOTS, n + '.png'), fullPage: true });
 // رمز التحقق من صندوق رسائل بيئة الاختبار (لا يُطبع)
-const code = async to => { const m = await (await page.request.get(`${BASE}/api/test/inbox?to=${encodeURIComponent(to)}`)).json(); return m[0].body.match(/\d{6}/)[0]; };
+const code = to => page.evaluate(async t => { const m = await (await fetch('/api/test/inbox?to=' + encodeURIComponent(t))).json(); return m[0].body.match(/\d{6}/)[0]; }, to);
 
 await page.goto(BASE + '/#/');
 await page.getByRole('link', { name: 'ابدأ التسجيل' }).click();
