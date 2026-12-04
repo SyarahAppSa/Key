@@ -37,7 +37,7 @@ try {
   await step('صفحة التسجيل ورمز التجربة', async () => {
     await page.goto(BASE + '/register');
     await page.getByRole('status').filter({ hasText: 'بيئة تجريبية' }).waitFor();
-    if (await page.getByLabel('رمز التجربة').count()) { await page.getByLabel('رمز التجربة').fill('PILOT-2026'); await page.getByRole('button', { name: 'تفعيل' }).click(); }
+    await page.getByLabel('رمز التجربة').or(page.getByRole('link', { name: 'عندك رقم طلب من جهاز آخر؟' })).first().waitFor(); if (await page.getByLabel('رمز التجربة').count()) { await page.getByLabel('رمز التجربة').fill('PILOT-2026'); await page.getByRole('button', { name: 'تفعيل' }).click(); }
     await page.getByRole('button', { name: 'سجّل مع مفتاح' }).click();
     await page.getByRole('heading', { name: 'ارفع سجل شركتك والعنوان الوطني' }).waitFor();
     await shot('01-start');
@@ -108,7 +108,7 @@ try {
   const p2 = await p2ctx.newPage();
   await step('طلب يحتاج تصحيحًا (تعارض + صورة غير واضحة)', async () => {
     await p2.goto(BASE + '/register');
-    if (await p2.getByLabel('رمز التجربة').count()) { await p2.getByLabel('رمز التجربة').fill('PILOT-2026'); await p2.getByRole('button', { name: 'تفعيل' }).click(); }
+    await p2.getByLabel('رمز التجربة').or(p2.getByRole('link', { name: 'عندك رقم طلب من جهاز آخر؟' })).first().waitFor(); if (await p2.getByLabel('رمز التجربة').count()) { await p2.getByLabel('رمز التجربة').fill('PILOT-2026'); await p2.getByRole('button', { name: 'تفعيل' }).click(); }
     await p2.getByRole('button', { name: 'سجّل مع مفتاح' }).click();
     await p2.getByTestId('doc-input').setInputFiles(['01-cr-alofoq.pdf', '06-vat-conflict.pdf', '07-cr-blurry.jpg'].map((f) => path.join(DOCS, f)));
     await p2.getByText('متعارض').first().waitFor({ timeout: 30000 });
@@ -127,7 +127,7 @@ try {
   const p3 = await p3ctx.newPage();
   await step('استئناف من جوال آخر برقم الطلب والتحقق', async () => {
     await p3.goto(BASE + '/register');
-    if (await p3.getByLabel('رمز التجربة').count()) { await p3.getByLabel('رمز التجربة').fill('PILOT-2026'); await p3.getByRole('button', { name: 'تفعيل' }).click(); }
+    await p3.getByLabel('رمز التجربة').or(p3.getByRole('link', { name: 'عندك رقم طلب من جهاز آخر؟' })).first().waitFor(); if (await p3.getByLabel('رمز التجربة').count()) { await p3.getByLabel('رمز التجربة').fill('PILOT-2026'); await p3.getByRole('button', { name: 'تفعيل' }).click(); }
     await p3.getByRole('link', { name: 'عندك رقم طلب من جهاز آخر؟' }).click();
     await p3.getByLabel('رقم الطلب').fill(ref2);
     await p3.getByLabel('رقم الجوال المسجّل في الطلب').fill('0559876543');

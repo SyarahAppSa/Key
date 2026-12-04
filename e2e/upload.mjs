@@ -42,7 +42,7 @@ async function mobile(frames = [], init) {
 async function startDraft(page) {
   await page.goto(BASE + '/register');
   await page.getByRole('status').filter({ hasText: 'بيئة تجريبية' }).waitFor();
-  if (await page.getByLabel('رمز التجربة').count()) { await page.getByLabel('رمز التجربة').fill('PILOT-2026'); await page.getByRole('button', { name: 'تفعيل' }).click(); }
+  await page.getByLabel('رمز التجربة').or(page.getByRole('link', { name: 'عندك رقم طلب من جهاز آخر؟' })).first().waitFor(); if (await page.getByLabel('رمز التجربة').count()) { await page.getByLabel('رمز التجربة').fill('PILOT-2026'); await page.getByRole('button', { name: 'تفعيل' }).click(); }
   await page.getByRole('button', { name: 'سجّل مع مفتاح' }).click();
   await page.getByRole('heading', { name: 'ارفع سجل شركتك والعنوان الوطني' }).waitFor();
 }
