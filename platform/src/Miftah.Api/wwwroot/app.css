@@ -1,7 +1,18 @@
-:root{--night:#24124a;--night-2:#3a2a86;--brand:#6d42ec;--brand-ink:#5530cf;--brand-soft:#efeafe;--bg:#f5f3fb;--ink:#1e1340;--ink-2:#4a3b86;--line:#e2dcf3;--card:#fff;--muted:#5e5679;--ok:#0f7a4a;--ok-soft:#e3f4ea;--warn:#9a5b00;--warn-soft:#fff1d6;--err:#b3261e;--err-soft:#fde8e6;--radius:16px;--shadow:0 1px 2px rgba(36,18,74,.06),0 4px 16px rgba(36,18,74,.07)}
+/* الخط الاحتياطي الأقرب لهوية سيارة آب: Readex Pro (رخصة OFL، مستضاف محليًا) */
+@font-face{font-family:"Readex Pro";src:url("/fonts/readex-arabic-400.woff2") format("woff2");font-weight:400;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0897-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC,U+102E0-102FB,U+10E60-10E7E,U+10EC2-10EC4,U+10EFC-10EFF,U+1EE00-1EEF1}
+@font-face{font-family:"Readex Pro";src:url("/fonts/readex-latin-400.woff2") format("woff2");font-weight:400;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Readex Pro";src:url("/fonts/readex-arabic-500.woff2") format("woff2");font-weight:500;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0897-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC,U+102E0-102FB,U+10E60-10E7E,U+10EC2-10EC4,U+10EFC-10EFF,U+1EE00-1EEF1}
+@font-face{font-family:"Readex Pro";src:url("/fonts/readex-latin-500.woff2") format("woff2");font-weight:500;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Readex Pro";src:url("/fonts/readex-arabic-700.woff2") format("woff2");font-weight:700;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0897-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC,U+102E0-102FB,U+10E60-10E7E,U+10EC2-10EC4,U+10EFC-10EFF,U+1EE00-1EEF1}
+@font-face{font-family:"Readex Pro";src:url("/fonts/readex-latin-700.woff2") format("woff2");font-weight:700;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+/* خط هوية سيارة آب الرسمي: عند وصول ملفاته ضعها في wwwroot/fonts بهذه الأسماء وأزل التعليق عن الأسطر الثلاثة؛ "SyarahApp" أول الخطوط فيُستخدم تلقائيًا */
+/* @font-face{font-family:"SyarahApp";src:url("/fonts/brand-regular.woff2") format("woff2");font-weight:400;font-display:swap} */
+/* @font-face{font-family:"SyarahApp";src:url("/fonts/brand-medium.woff2") format("woff2");font-weight:500 600;font-display:swap} */
+/* @font-face{font-family:"SyarahApp";src:url("/fonts/brand-bold.woff2") format("woff2");font-weight:700 800;font-display:swap} */
+:root{--font:"SyarahApp","Readex Pro","Segoe UI",Tahoma,system-ui,sans-serif;--night:#24124a;--night-2:#3a2a86;--brand:#6d42ec;--brand-ink:#5530cf;--brand-soft:#efeafe;--bg:#f5f3fb;--ink:#1e1340;--ink-2:#4a3b86;--line:#e2dcf3;--card:#fff;--muted:#5e5679;--ok:#0f7a4a;--ok-soft:#e3f4ea;--warn:#9a5b00;--warn-soft:#fff1d6;--err:#b3261e;--err-soft:#fde8e6;--radius:16px;--shadow:0 1px 2px rgba(36,18,74,.06),0 4px 16px rgba(36,18,74,.07)}
 *{box-sizing:border-box}
 html,body{margin:0}
-body{font-family:"IBM Plex Sans Arabic","Segoe UI",Tahoma,system-ui,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6;font-size:16px}
+body{font-family:var(--font);background:var(--bg);color:var(--ink);line-height:1.6;font-size:16px}
 a{color:var(--brand-ink)}
 header.top{background:linear-gradient(160deg,var(--night),var(--night-2));color:#fff;padding:14px 16px}
 header.top .in{max-width:980px;margin:auto;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
