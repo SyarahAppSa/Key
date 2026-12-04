@@ -56,6 +56,17 @@ function policyErrors(caps: FuelCapabilities, p: PolicyInput): string[] {
 export class FleetService {
   constructor(private ctx: Ctx, private journey: JourneyService) {}
 
+  /** عند بدء الخادم: دفعات انقطعت بإعادة التشغيل تصبح قابلة لإعادة المحاولة (الخطوات الناجحة محفوظة ولا تُكرر) */
+  recoverInterrupted() {
+    const db = this.ctx.db;
+    const stuck = db.prepare("SELECT id FROM batches WHERE status='running'").all() as any[];
+    for (const b of stuck) {
+      db.prepare("UPDATE batch_rows SET status=CASE WHEN steps LIKE '%\"vehicle\"%' OR steps LIKE '%\"driver\"%' THEN 'partial' ELSE 'failed' END, error='انقطع التنفيذ، أعد المحاولة' WHERE batch_id=? AND status='queued'").run(b.id);
+      db.prepare("UPDATE batches SET status='completed_with_errors', finished_at=? WHERE id=?").run(Date.now(), b.id);
+    }
+    return stuck.length;
+  }
+
   async capabilities(accountId: string) { return this.ctx.int.fleet.getCapabilities(accountId); }
 
   private resolveBranch(branches: Branch[], ref?: string): Branch | undefined {

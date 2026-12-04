@@ -1,0 +1,204 @@
+import { Component, inject, signal, OnInit, computed } from '@angular/core';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { Api, ApiError, AR, type Caps, type DraftView } from '../core/api';
+import { Thread, type Msg } from '../chat/thread';
+import { UploadCard, ReviewCard, OtpCard, ResumeCard } from '../chat/registration-cards';
+import { VehicleCard, ExcelVehiclesCard, DriversCard, type BranchOpt } from '../chat/fleet-cards';
+import { Progress } from './progress';
+
+type Mode = null | 'vehicle' | 'excel' | 'drivers';
+
+@Component({
+  selector: 'app-miftah',
+  imports: [RouterLink, Thread, UploadCard, ReviewCard, OtpCard, ResumeCard, VehicleCard, ExcelVehiclesCard, DriversCard, Progress],
+  template: `
+    <div class="head row">
+      <h1>سجّل مع مفتاح</h1>
+      @if (v(); as d) { <span class="chip violet num" title="رقم الطلب — استخدمه للاستكمال من جهاز آخر أو مع الدعم">{{ d.ref }}</span> }
+      <span class="spacer"></span>
+      <button class="btn ghost small" (click)="classic()">المتابعة بالطريقة المعتادة</button>
+      @if (v()) { <button class="btn ghost small" (click)="support()">الدعم</button> }
+    </div>
+    @if (v(); as d) { <mft-progress [steps]="d.progress" [stage]="d.stage" [finished]="d.next === 'done'" /> }
+
+    <mft-thread [messages]="msgs()" (said)="onText($event)">
+      @if (resuming()) {
+        <mft-resume (resumed)="resumed($event)" />
+      } @else if (v(); as d) {
+        @if (showUpload()) { <mft-upload [draft]="d" (updated)="setView($event)" (said)="say($event)" /> }
+        @if (showReview()) { <mft-review [draft]="d" (updated)="setView($event)" (confirmed)="onChallenge($event)" /> }
+        @if (d.next === 'verify_phone' && !editing()) {
+          <mft-otp [draft]="d" [challenge]="challenge()" (verified)="verified($event)" (changeNumber)="editing.set(true)" (newChallenge)="onChallenge($event)" />
+        }
+        @if (d.next === 'submit' || d.next === 'submitting') {
+          <div class="card row"><span class="spinner"></span> نفتح حسابك عبر خدمة التسجيل…
+            @if (submitErr()) { <p class="note err">{{ submitErr() }}</p><button class="btn" (click)="submit()">أعد المحاولة</button> }
+          </div>
+        }
+        @if (d.next === 'pending_review') {
+          <div class="card stack">
+            <h3>طلبك قيد المراجعة</h3>
+            <p>رقم الطلب: <b class="num">{{ d.account?.requestRef }}</b></p>
+            <p>الخطوة التالية: {{ d.account?.nextStep ?? 'مراجعة الطلب من فريق التحقق' }}</p>
+            <p class="muted small">نرسل لك إشعارًا عند التفعيل، وبعدها تقدر تضيف مركباتك من هنا.</p>
+          </div>
+        }
+        @if (d.next === 'existing_account') {
+          <div class="card stack">
+            <h3>لهذه المنشأة حساب أو طلب قائم</h3>
+            <p class="muted">لحماية الحساب لا نعرض تفاصيله هنا. اختر المسار المناسب:</p>
+            <div class="row">
+              <a class="btn" routerLink="/portal">تسجيل الدخول</a>
+              <a class="btn secondary" routerLink="/portal" [queryParams]="{ recover: 1 }">استرجاع الوصول</a>
+              <button class="btn secondary" (click)="support()">مراجعة الدعم</button>
+            </div>
+            <p class="small muted">مرجع الطلب للدعم: <span class="num">{{ d.account?.requestRef }}</span></p>
+          </div>
+        }
+        @if (caps(); as c) {
+          @if (d.next === 'first_vehicle' || mode() === 'vehicle') {
+            <mft-vehicle [caps]="c" [branches]="branches()" [draftId]="d.id" [first]="d.next === 'first_vehicle'" (done)="vehicleDone($event)" />
+          }
+          @if (mode() === 'excel') { <mft-excel-vehicles [caps]="c" [branches]="branches()" (done)="batchDone($event)" /> }
+          @if (mode() === 'drivers') { <mft-drivers [vehicles]="vehicles()" (done)="batchDone($event)" /> }
+          @if (d.next === 'done' && (!mode() || finished())) {
+            <div class="card stack">
+              <h3>وش الخطوة الجاية؟</h3>
+              <div class="row">
+                <button class="btn" (click)="open('excel')">استورد أسطولك من Excel</button>
+                <button class="btn secondary" (click)="open('vehicle')">أضف مركبة</button>
+                <button class="btn secondary" (click)="open('drivers')">أضف سائقًا</button>
+                <a class="btn ghost" routerLink="/portal">افتح البوابة</a>
+              </div>
+            </div>
+          }
+        }
+      }
+    </mft-thread>
+  `,
+  styles: `.head { margin-bottom: 8px; } .head h1 { margin: 0; }`,
+})
+export class MiftahPage implements OnInit {
+  api = inject(Api);
+  router = inject(Router);
+  route = inject(ActivatedRoute);
+  v = signal<DraftView | null>(null);
+  msgs = signal<Msg[]>([]);
+  challenge = signal<any>(null);
+  editing = signal(false);
+  resuming = signal(false);
+  submitErr = signal('');
+  caps = signal<Caps | null>(null);
+  branches = signal<BranchOpt[]>([]);
+  vehicles = signal<any[]>([]);
+  mode = signal<Mode>(null);
+  finished = signal(false);
+  private seq = 0;
+  showUpload = computed(() => { const d = this.v(); return !!d && !d.account && ['upload', 'processing', 'review'].includes(d.next) && !this.editing(); });
+  showReview = computed(() => { const d = this.v(); return !!d && !d.account && (d.next === 'review' || this.editing()); });
+
+  async ngOnInit() {
+    const c = await this.api.loadConfig();
+    if (this.route.snapshot.queryParamMap.get('resume')) {
+      this.resuming.set(true);
+      this.say('أدخل رقم طلبك والجوال المسجّل فيه، وأرسل لك رمزًا للتحقق من أن الطلب لك.');
+      return;
+    }
+    const fresh = !!this.route.snapshot.queryParamMap.get('new');
+    const cur = fresh ? null : ((await this.api.get('/api/drafts/current')).draft as DraftView | null);
+    if (fresh) this.router.navigate([], { queryParams: {}, replaceUrl: true });
+    if (cur) { this.say(`رجعت! طلبك ${cur.ref} محفوظ، نكمل من آخر خطوة.`); this.setView(cur, true); return; }
+    if (!c?.miftahAvailable) { this.router.navigate(['/register']); return; }
+    this.say('أهلًا، أنا مفتاح. ارفع سجل شركتك والعنوان الوطني وشهادة الضريبة، وأنا أقرأها وأعبّي الطلب.');
+    this.setView(await this.api.post('/api/drafts'), true);
+  }
+
+  say(text: string, tone?: Msg['tone']) { this.msgs.update((m) => [...m, { id: ++this.seq, from: 'miftah', text, tone }]); }
+  private user(text: string) { this.msgs.update((m) => [...m, { id: ++this.seq, from: 'user', text }]); }
+
+  setView(nv: DraftView, initial = false) {
+    const prev = this.v();
+    this.v.set(nv);
+    if (prev && prev.fields['phone'].value !== nv.fields['phone'].value && nv.next === 'review') this.editing.set(false);
+    if (!initial && prev?.next === nv.next) return;
+    switch (nv.next) {
+      case 'review': {
+        const read = (['companyName', 'crNumber', 'vatNumber'] as const).filter((k) => nv.fields[k].source && nv.fields[k].status === 'ok').map((k) => nv.fields[k].label);
+        const left = nv.blocking.map((b) => b.label);
+        if (!prev || prev.next !== 'review') this.say(read.length ? `قرأت ${read.join(' و')}. ${left.length ? 'باقي تأكيد ' + left.slice(0, 4).join('، ') + (left.length > 4 ? ' وغيرها' : '') : 'راجع البيانات وأكّدها'}.` : 'راجع البيانات وأكمل الناقص.');
+        break;
+      }
+      case 'verify_phone': if (initial && !this.challenge()) this.say('باقي التحقق من جوالك. اضغط «أعد إرسال الرمز» ليصلك رمز جديد.'); break;
+      case 'submit': this.submit(); break;
+      case 'first_vehicle': this.say(`تم إنشاء حسابك (${nv.account?.accountId}). تبي تضيف أول مركبة؟`, 'ok'); this.loadFleet(); break;
+      case 'pending_review': this.say(`استلمنا طلبك ${nv.account?.requestRef} وهو قيد المراجعة.`, 'warn'); break;
+      case 'existing_account': this.say('يبدو أن لهذه المنشأة حسابًا أو طلبًا قائمًا لدى سيارة آب.', 'warn'); break;
+      case 'done': this.loadFleet(); if (initial) this.say('حسابك جاهز وأول مركبة محفوظة. تقدر تكمل أسطولك من هنا.'); break;
+    }
+  }
+  onChallenge(c: any) {
+    c = { ...c, sentTo: String(c.sentTo).replace(/^\+966/, '0') };
+    this.challenge.set(c); this.editing.set(false);
+    this.say(`أرسلنا الرمز إلى جوالك المنتهي بـ ${c.sentTo.slice(-2)}. أدخله في خانة التحقق.`);
+  }
+  verified(d: DraftView) { this.say('تم التحقق من جوالك.', 'ok'); this.setView(d); }
+  async submit() {
+    const d = this.v(); if (!d) return;
+    this.submitErr.set('');
+    try { const r = await this.api.post(`/api/drafts/${d.id}/submit`); this.setView(r.draft); }
+    catch (e) { this.submitErr.set((e as ApiError).message); }
+  }
+  async loadFleet() {
+    try {
+      const o = await this.api.get('/api/fleet/overview');
+      this.caps.set(o.capabilities); this.branches.set(o.branches); this.vehicles.set(o.vehicles);
+    } catch {}
+  }
+  vehicleDone(b: any) {
+    const r = b.rows[0];
+    if (r?.status === 'saved') this.say(`حُفظت المركبة ${r.plateDisplay} وحالتها في النظام «${r.result.vehicleStatus === 'active' ? 'مفعّلة' : r.result.vehicleStatus}» بسياسة ${r.policyText}.`, 'ok');
+    this.mode.set(null);
+    this.refresh();
+  }
+  batchDone(b: any) {
+    this.finished.set(true);
+    this.loadFleet();
+    if (b.counts.saved) this.say(b.kind === 'vehicles' ? `تم حفظ ${AR(b.counts.saved)} مركبة في حسابك.` : `تمت إضافة ${AR(b.counts.saved)} سائق وربطهم.`, 'ok');
+  }
+  async refresh() { const d = this.v(); if (d) this.setView(await this.api.get(`/api/drafts/${d.id}`)); }
+  open(m: Mode) { this.finished.set(false); this.mode.set(null); queueMicrotask(() => this.mode.set(m)); }
+  async resumed(id: string) { this.resuming.set(false); this.router.navigate([], { queryParams: {} }); this.say('تحققنا من ملكيتك للطلب.', 'ok'); this.setView(await this.api.get(`/api/drafts/${id}`), true); }
+  async classic() { const d = this.v(); if (d) await this.api.post(`/api/drafts/${d.id}/classic`).catch(() => null); this.router.navigate(['/register/classic']); }
+  async support() { const d = this.v(); if (!d) return; const r = await this.api.post(`/api/drafts/${d.id}/support`); this.say(r.message); }
+
+  async onText(t: string) {
+    this.user(t);
+    const r = await this.api.post('/api/assist/interpret', { text: t });
+    const d = this.v();
+    const hasAccount = d?.account?.outcome === 'created' && d.account.accountStatus === 'active';
+    switch (r.intent) {
+      case 'registration_status': this.say(this.status()); break;
+      case 'add_vehicle': hasAccount ? this.open('vehicle') : this.say('نضيف المركبات بعد تفعيل الحساب. ' + this.status()); break;
+      case 'import_vehicles': hasAccount ? this.open('excel') : this.say('استيراد الأسطول يتاح بعد تفعيل الحساب.'); break;
+      case 'add_driver': case 'import_drivers': hasAccount ? this.open('drivers') : this.say('إضافة السائقين تتاح بعد تفعيل الحساب.'); break;
+      case 'classic_path': this.classic(); break;
+      case 'support': this.support(); break;
+      case 'phase3': this.say('تعديل الحدود ونقل المركبات وتفسير تعذر التعبئة ضمن المرحلة الثالثة، وتُفعّل بعد اعتماد اختبارات المرحلتين الأولى والثانية. تقدر تنفذها الآن من البوابة المعتادة.'); break;
+      case 'policy': this.say(hasAccount ? 'تمام، اكتبها في خانة «اكتبها بجملة واحدة» داخل بطاقة المركبة وأعرضها لك قبل الحفظ.' : 'نحدد سياسة الوقود بعد فتح الحساب مع أول مركبة.'); break;
+      default: this.say('أقدر أساعدك في: رفع أوراق الشركة ومراجعتها، فتح الحساب، إضافة مركبة وسياسة وقودها، استيراد الأسطول من Excel، وإضافة السائقين. اسألني «كم باقي من التسجيل؟» لأعرض حالتك.');
+    }
+  }
+  status() {
+    const d = this.v(); if (!d) return 'ما عندك طلب محفوظ بعد.';
+    const map: Record<string, string> = {
+      upload: 'باقي رفع مستندات الشركة.', processing: 'نقرأ مستنداتك الآن.',
+      review: `باقي مراجعة البيانات${d.blocking.length ? ': ' + d.blocking.map((b) => b.label).join('، ') : ' وتأكيدها'}${d.authorization.satisfied ? '' : '، وإثبات التفويض'}.`,
+      verify_phone: 'باقي إدخال رمز التحقق المرسل لجوالك.', submit: 'نفتح حسابك الآن.', submitting: 'نفتح حسابك الآن.',
+      first_vehicle: 'حسابك مفعّل. باقي إضافة أول مركبة.', pending_review: `طلبك قيد المراجعة. ${d.account?.nextStep ?? ''}`,
+      existing_account: 'وجّهناك لمسار الحساب القائم.', done: 'اكتمل التسجيل وأول مركبة.',
+    };
+    const docs = d.documents.filter((x) => !x.replaced && x.status === 'needs_review').map((x) => x.name);
+    return `طلبك ${d.ref}: ${map[d.next] ?? ''}${docs.length ? ` المستندات التي تحتاج إعادة رفع: ${docs.join('، ')}.` : ''} للمساعدة اطلب «الدعم» واذكر رقم الطلب.`;
+  }
+}
+export { AR };

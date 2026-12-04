@@ -98,6 +98,23 @@ describe('٠٨ نجاح جزئي أو انقطاع أثناء الحفظ', () =>
     expect(t.core.all('vehicle').find((v: any) => v.plateKey === 'BJD802').status).toBe('active');
     expect((await c.post(`/api/fleet/batches/${b.id}/retry`)).status).toBe(422);
   });
+  it('إعادة تشغيل الخادم أثناء دفعة: تُستأنف الصفوف غير المكتملة فقط', async () => {
+    const t = await setup();
+    const c = t.client();
+    await login(c, 'U-OWNER');
+    const pv = (await c.post('/api/fleet/vehicles/preview', { origin: 'form', items: [{ plate: 'ر س ص 61', branch: 'RUH', policy: DIESEL60 }, { plate: 'ر س ص 62', branch: 'RUH', policy: DIESEL60 }] })).body;
+    const b0 = await waitBatch(c, (await c.post('/api/fleet/commit', { previewId: pv.previewId, hash: pv.hash })).body.batchId);
+    // محاكاة انقطاع: الصف الثاني لم يكتمل والدفعة بقيت «قيد التنفيذ»
+    t.ctx.db.prepare("UPDATE batch_rows SET status='queued', steps='{}' WHERE batch_id=? AND row_no=2").run(b0.id);
+    t.ctx.db.prepare("UPDATE batches SET status='running' WHERE id=?").run(b0.id);
+    expect(t.fleet.recoverInterrupted()).toBe(1);
+    let b = (await c.get(`/api/fleet/batches/${b0.id}`)).body;
+    expect(b.status).toBe('completed_with_errors');
+    expect(b.counts.retryable).toBe(1);
+    await c.post(`/api/fleet/batches/${b0.id}/retry`);
+    b = await waitBatch(c, b0.id);
+    expect(b.counts.saved).toBe(2);
+  });
   it('لوحة أُضيفت من مكان آخر بين المعاينة والاعتماد: «مكررة داخل حسابك» وتحتاج مراجعة', async () => {
     const t = await setup();
     const c = t.client();

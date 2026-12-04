@@ -2,14 +2,20 @@
   "name": "miftah",
   "private": true,
   "description": "مفتاح من سيارة آب — مساعد تسجيل الشركات وتجهيز الأسطول",
-  "workspaces": ["server"],
+  "workspaces": [
+    "server"
+  ],
   "scripts": {
     "dev": "npm run dev -w server",
     "build": "npm run build -w server && npm run build --prefix web",
     "start": "npm start -w server",
     "test": "npm test -w server",
-    "demo:data": "node demo/generate.mjs",
-    "e2e": "node e2e/run.mjs"
+    "e2e": "node e2e/run.mjs",
+    "demo:data": "node server/scripts/generate-demo.mjs",
+    "retention:sweep": "npm run retention:sweep -w server",
+    "setup": "npm install && npm install --prefix web"
   },
-  "engines": { "node": ">=22.13" }
+  "engines": {
+    "node": ">=22.13"
+  }
 }

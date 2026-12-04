@@ -47,6 +47,8 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
   const documents = new DocumentService(ctx, journey);
   const registration = new RegistrationService(ctx, journey, sessions);
   const fleet = new FleetService(ctx, journey);
+  const recovered = fleet.recoverInterrupted();
+  if (recovered) app.log.warn({ recovered }, 'interrupted batches marked for retry');
 
   await app.register(cookie, { secret: cfg.secret });
   await app.register(multipart, { limits: { fileSize: cfg.upload.maxBytes + 1, files: 1, fields: 5 } });
@@ -269,6 +271,7 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
       return { ok: true };
     });
     app.get('/api/dev/inbox', async () => verification.inbox);
+    app.post('/api/dev/reset', async () => { core.reset(); return { ok: true }; });
     app.get('/api/dev/faults', async () => core.faults.list());
     app.post('/api/dev/faults', async (req) => { const b = body(req); core.faults.inject(String(b.op), b.mode, Number(b.times ?? 1), b.match); return core.faults.list(); });
     app.delete('/api/dev/faults', async () => { core.faults.clear(); return []; });

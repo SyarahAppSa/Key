@@ -65,6 +65,8 @@ export class DemoCore {
       CREATE TABLE IF NOT EXISTS ops (key TEXT PRIMARY KEY, result TEXT NOT NULL)`);
     if (!this.get('account', 'ACC-DEMO-1')) this.seed();
   }
+  /** إعادة ضبط البيانات الاصطناعية للعرض (وضع العرض فقط) */
+  reset() { this.db.exec('DELETE FROM ent; DELETE FROM ops;'); this.faults.clear(); this.seed(); }
   private sleep() { return new Promise((r) => setTimeout(r, this.latencyMs)); }
   put(kind: string, id: string, accountId: string | null, k: string | null, data: any) {
     this.db.prepare('INSERT OR REPLACE INTO ent(kind,id,account_id,k,data) VALUES(?,?,?,?,?)').run(kind, id, accountId, k, JSON.stringify(data));

@@ -7,7 +7,10 @@
     "build": "tsc -p tsconfig.json",
     "start": "node --no-warnings=ExperimentalWarning dist/index.js",
     "test": "vitest run",
-    "retention:sweep": "tsx src/jobs/retention.ts"
+    "retention:sweep": "tsx src/jobs/retention.ts",
+    "db:migrate": "tsx src/jobs/migrate.ts up",
+    "db:rollback": "tsx src/jobs/migrate.ts down",
+    "demo:data": "node scripts/generate-demo.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",

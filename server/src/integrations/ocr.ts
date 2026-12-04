@@ -5,17 +5,28 @@ import path from 'node:path';
 import type { OcrPort, OcrResult } from './ports.js';
 
 /** OCR محلي عبر Tesseract (ara+eng). يمكن استبداله بمزوّد معتمد بعد اعتماد فئات البيانات المسموح معالجتها. */
+/** حد التزامن: كل عملية OCR بخيط واحد، وعدد محدود من العمليات معًا لتجنب تزاحم المعالج */
+const MAX_CONCURRENT = Math.max(1, Number(process.env.OCR_CONCURRENCY ?? 2));
+let active = 0;
+const queue: (() => void)[] = [];
+async function slot<T>(fn: () => Promise<T>): Promise<T> {
+  if (active >= MAX_CONCURRENT) await new Promise<void>((r) => queue.push(r));
+  active++;
+  try { return await fn(); } finally { active--; queue.shift()?.(); }
+}
+
 export class TesseractOcr implements OcrPort {
   static available(): Promise<boolean> {
     return new Promise((res) => execFile('tesseract', ['--version'], (e) => res(!e)));
   }
-  async recognize(image: Buffer): Promise<OcrResult> {
+  recognize(image: Buffer): Promise<OcrResult> { return slot(() => this.run(image)); }
+  private async run(image: Buffer): Promise<OcrResult> {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mft-ocr-'));
     const f = path.join(dir, 'in');
     try {
       await fs.writeFile(f, image, { mode: 0o600 });
       const tsv: string = await new Promise((res, rej) =>
-        execFile('tesseract', [f, '-', '-l', 'ara+eng', '--psm', '4', 'tsv'], { timeout: 60_000, maxBuffer: 20 * 1024 * 1024 }, (e, out) => (e ? rej(e) : res(out))));
+        execFile('tesseract', [f, '-', '-l', 'ara+eng', '--psm', '4', 'tsv'], { timeout: 60_000, maxBuffer: 20 * 1024 * 1024, env: { ...process.env, OMP_THREAD_LIMIT: '1' } }, (e, out) => (e ? rej(e) : res(out))));
       const lines = new Map<string, { words: string[]; confs: number[] }>();
       for (const row of tsv.split('\n').slice(1)) {
         const c = row.split('\t');
