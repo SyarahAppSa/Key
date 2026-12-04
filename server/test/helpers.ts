@@ -11,7 +11,7 @@ process.env.DEMO_LATENCY_MS = '3';
 
 export async function setup(env: Record<string, string> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mft-test-'));
-  const cfg = loadConfig({ MIFTAH_DATA_DIR: dir, MIFTAH_DB_FILE: ':memory:', MIFTAH_ROLLOUT: 'all', MIFTAH_WEB_DIST: '/nonexistent', OTP_RESEND_COOLDOWN_SECONDS: '30', EMAIL_VERIFICATION_REQUIRED: 'false', AUTHORIZATION_POLICY: 'cr_manager_or_letter', ...env });
+  const cfg = loadConfig({ MIFTAH_DATA_DIR: dir, MIFTAH_DB_FILE: ':memory:', MIFTAH_ROLLOUT: 'all', MIFTAH_WEB_DIST: '/nonexistent', OTP_RESEND_COOLDOWN_SECONDS: '30', EMAIL_VERIFICATION_REQUIRED: 'false', AUTHORIZATION_POLICY: 'cr_manager_or_letter', ADMIN_HEALTH_INTERVAL_MS: '0', ...env });
   const built = await buildApp({ config: cfg, logger: false });
   return { ...built, client: () => new Client(built.app) };
 }

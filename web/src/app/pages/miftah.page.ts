@@ -130,7 +130,11 @@ export class MiftahPage implements OnInit, OnDestroy {
     const fresh = !!this.route.snapshot.queryParamMap.get('new');
     const cur = fresh ? null : ((await this.api.get('/api/drafts/current')).draft as DraftView | null);
     if (fresh) this.router.navigate([], { queryParams: {}, replaceUrl: true });
-    if (cur) { this.say(`رجعت! طلبك ${cur.ref} محفوظ، نكمل من آخر خطوة.`); this.setView(cur, true); this.watchRequests(); return; }
+    if (cur) {
+      this.say(`رجعت! طلبك ${cur.ref} محفوظ، نكمل من آخر خطوة.`); this.setView(cur, true); this.watchRequests();
+      if (this.route.snapshot.queryParamMap.get('help') === 'handoff' && !cur.account) this.handoffOpen.set(true);
+      return;
+    }
     if (!c?.miftahAvailable) { this.router.navigate(['/register']); return; }
     this.say('أهلًا، أنا مفتاح. ارفع سجل شركتك والعنوان الوطني وشهادة الضريبة، وأنا أقرأها وأعبّي الطلب.');
     this.setView(await this.api.post('/api/drafts'), true);
@@ -239,6 +243,7 @@ export class MiftahPage implements OnInit, OnDestroy {
       if (!d.authorization.satisfied) { this.say('نحتاج نتأكد إن الممثل مدير في السجل التجاري، أو ترفق خطاب تفويض باسمه.'); highlight('.auth'); return; }
       this.say('البيانات مكتملة؛ راجعها واضغط زر التأكيد، ونرسل لك رمز التحقق.'); highlight('[data-testid="confirm-review"]'); return;
     }
+    if (d.documents.some((x) => !x.replaced && x.status === 'pending_read')) { this.say(PENDING_READ); return; }
     if (d.next === 'upload' || d.next === 'processing') {
       const have = new Set(d.documents.filter((x) => !x.replaced && (x.status === 'read' || x.status === 'needs_review')).map((x) => x.kind));
       const miss = ['cr', 'vat', 'address'].filter((k) => !have.has(k));
@@ -284,7 +289,7 @@ export class MiftahPage implements OnInit, OnDestroy {
   status() {
     const d = this.v(); if (!d) return 'ما عندك طلب محفوظ بعد.';
     const map: Record<string, string> = {
-      upload: 'باقي رفع مستندات الشركة.', processing: 'نقرأ مستنداتك الآن.',
+      upload: 'باقي رفع مستندات الشركة.', processing: d.documents.some((x) => !x.replaced && x.status === 'pending_read') ? PENDING_READ : 'نقرأ مستنداتك الآن.',
       review: `باقي مراجعة البيانات${d.blocking.length ? ': ' + d.blocking.map((b) => b.label).join('، ') : ' وتأكيدها'}${d.authorization.satisfied ? '' : '، وإثبات التفويض'}.`,
       verify_phone: 'باقي إدخال رمز التحقق المرسل لجوالك.', submit: 'نفتح حسابك الآن.', submitting: 'نفتح حسابك الآن.',
       first_vehicle: 'حسابك مفعّل. باقي إضافة أول مركبة.', pending_review: `طلبك قيد المراجعة. ${d.account?.nextStep ?? ''}`,
@@ -295,3 +300,5 @@ export class MiftahPage implements OnInit, OnDestroy {
   }
 }
 export { AR };
+
+const PENDING_READ = 'مستنداتك محفوظة، وقراءتها متوقفة مؤقتًا من عندنا. نكملها تلقائيًا أول ما ترجع، وتلقى طلبك في نفس الخطوة. لا تحتاج تعيد الرفع.';

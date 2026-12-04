@@ -84,12 +84,23 @@ export function loadConfig(overrides: Partial<Record<string, string>> = {}) {
       dailyCostCapUsd: num('AI_DAILY_COST_CAP_USD', 25),
       maxRequestsPerSessionPerMinute: num('AI_MAX_REQ_PER_SESSION_MIN', 20),
     },
+    admin: {
+      /** دورة فحص صحة الخدمات؛ 0 يطفئ الفحص الدوري (الاختبارات) */
+      healthIntervalMs: num('ADMIN_HEALTH_INTERVAL_MS', 20_000),
+      /** عنوان تنبيهات المناوبة (يُرسل عبر مزوّد البريد) */
+      alertEmail: env.ADMIN_ALERT_EMAIL || 'oncall@miftah.example',
+      /** طلب متوقف: لم يتحرك منذ هذه المدة قبل فتح الحساب */
+      stuckAfterMinutes: num('ADMIN_STUCK_AFTER_MINUTES', 30),
+      stuckAlertCount: num('ADMIN_STUCK_ALERT_COUNT', 3),
+      otpFailAlertCount: num('ADMIN_OTP_FAIL_ALERT_COUNT', 5),
+      aiCostAlertRatio: num('ADMIN_AI_COST_ALERT_RATIO', 0.8),
+    },
     reports: {
       enabled: bool('REPORTS_ENABLED', true),
       /** الرابط العام للبوابة في رسائل «عرض التقرير الكامل» */
       publicUrl: (env.MIFTAH_PUBLIC_URL || 'http://localhost:8080').replace(/\/$/, ''),
       /** قوالب واتساب المعتمدة في Meta؛ لا يُرسل غيرها */
-      whatsappTemplates: list('WHATSAPP_APPROVED_TEMPLATES', ['miftah_report_consent_v1', 'miftah_fuel_report_v1']),
+      whatsappTemplates: list('WHATSAPP_APPROVED_TEMPLATES', ['miftah_report_consent_v1', 'miftah_fuel_report_v1', 'miftah_case_update_v1']),
       /** أقصى مدى للسجل السابق المتاح للتقارير */
       historyMonths: num('REPORTS_HISTORY_MONTHS', 24),
       /** سياسة الحسابات المتوقفة: مدة إتاحة طلب تقرير فترة الاستخدام بعد الإيقاف */

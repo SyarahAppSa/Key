@@ -31,8 +31,15 @@ function rasterizePdf(buf: Buffer, pages: number): Promise<Buffer[] | null> {
   });
 }
 
+/** خدمة القراءة الآلية غير متاحة (انقطاع أو مهلة): لا نرفض الملف، نحفظه للاستئناف */
+export class ReadingUnavailable extends Error {}
+
 export class DocumentService {
   constructor(private ctx: Ctx, private journey: JourneyService) {}
+  private async ocr(img: Buffer) {
+    try { return await this.ctx.int.ocr!.recognize(img); }
+    catch (e) { throw new ReadingUnavailable(String((e as Error)?.message ?? e)); }
+  }
 
   async upload(d: DraftRow, file: { filename: string; buffer: Buffer; truncated: boolean }, replaceId?: string) {
     const { cfg, db } = this.ctx;
@@ -66,35 +73,83 @@ export class DocumentService {
     const scan = await this.ctx.int.scanner.scan(file.buffer);
     if (!scan.clean) { this.ctx.log.warn({ docId: id, engine: scan.engine, sig: scan.signature }, 'upload blocked by scanner'); return reject('الملف لم يجتز الفحص الأمني', s.mime); }
 
+    // التخزين أولًا في مساحة خاصة باسم عشوائي بلا امتداد: لو توقفت القراءة يبقى الملف ويُستأنف بلا إعادة رفع
+    await fs.mkdir(cfg.uploadDir, { recursive: true, mode: 0o700 });
+    const storage = newId();
+    await fs.writeFile(path.join(cfg.uploadDir, storage), file.buffer, { mode: 0o600 });
+    insert('processing', s.mime, null, { storage });
+    if (replaceId) this.markReplaced(replaceId, id);
+    const paused = this.readingGate();
+    if (paused) return this.holdForReading(id, d.id, paused);
+    return this.process(id, file.buffer);
+  }
+
+  /** قراءة المستندات متوقفة (عطل أو إيقاف من لوحة الطوارئ): الملف محفوظ ويُقرأ عند الاستئناف */
+  readingGate: () => string | null = () => null;
+  private async holdForReading(id: string, draftId: string, why: string) {
+    this.ctx.db.prepare("UPDATE documents SET status='pending_read', error=? WHERE id=?").run(why, id);
+    track(this.ctx, draftId, 'document_pending_read');
+    await this.journey.recompute(this.journey.load(draftId)!);
+    return this.result(id);
+  }
+  /** المستندات المحفوظة بانتظار القراءة (لعرض الطلبات المتأثرة) */
+  pendingReads() {
+    return this.ctx.db.prepare("SELECT d.id, d.draft_id, d.created_at, d.error, r.ref FROM documents d JOIN drafts r ON r.id=d.draft_id WHERE d.status='pending_read' AND d.replaced_by IS NULL ORDER BY d.created_at").all() as any[];
+  }
+  /** إعادة تشغيل قراءة مستند محفوظ وحدها (لا تمس المستندات المقروءة ولا بقية الطلب) */
+  async reprocess(docId: string) {
+    const doc = this.ctx.db.prepare('SELECT * FROM documents WHERE id=?').get(docId) as any;
+    if (!doc || doc.replaced_by) throw new AppError(404, 'doc_not_found', 'لم نجد المستند');
+    if (!['pending_read', 'needs_review', 'processing'].includes(doc.status) || doc.parent_id) throw new AppError(409, 'not_retriable', 'هذا المستند لا يحتاج إعادة قراءة');
+    if (!doc.storage_key) throw new AppError(409, 'no_file', 'الملف الأصلي غير محفوظ؛ يلزم رفعه من جديد');
+    const paused = this.readingGate();
+    if (paused) throw new AppError(503, 'reading_paused', 'قراءة المستندات ما زالت متوقفة');
+    const buf = await fs.readFile(path.join(this.ctx.cfg.uploadDir, doc.storage_key));
+    this.ctx.db.prepare("UPDATE documents SET status='processing', error=NULL WHERE id=?").run(docId);
+    return this.process(docId, buf);
+  }
+
+  /** قراءة ملف محفوظ واستخراج حقوله */
+  private async process(id: string, buffer: Buffer) {
+    const { cfg, db } = this.ctx;
+    const row = db.prepare('SELECT draft_id, display_name, mime, storage_key FROM documents WHERE id=?').get(id) as any;
+    const d = this.journey.load(row.draft_id)!;
+    const name = row.display_name as string;
+    const s = { mime: row.mime as string };
+    const file = { buffer };
+    const storage = row.storage_key as string;
+    const reject = async (msg: string) => {
+      db.prepare("UPDATE documents SET status='rejected', error=?, storage_key=NULL WHERE id=?").run(msg, id);
+      await fs.rm(path.join(cfg.uploadDir, storage), { force: true });
+      track(this.ctx, d.id, 'document_rejected');
+      await this.journey.recompute(this.journey.load(d.id)!);
+      return this.result(id);
+    };
     let lines: Line[] = [];
     let pages = 1, ocrUsed = false, meanConf: number | undefined;
     try {
       if (s.mime === 'application/pdf') {
         const info = await readPdf(file.buffer, cfg.upload.maxPages);
-        if (info.encrypted) return reject('الملف محمي بكلمة مرور، ارفع نسخة غير محمية', s.mime);
+        if (info.encrypted) return reject('الملف محمي بكلمة مرور، ارفع نسخة غير محمية');
         pages = info.pages;
-        if (pages > cfg.upload.maxPages) return reject(`عدد الصفحات أكبر من ${cfg.upload.maxPages}`, s.mime);
+        if (pages > cfg.upload.maxPages) return reject(`عدد الصفحات أكبر من ${cfg.upload.maxPages}`);
         if (info.hasText) lines = info.pageTexts.flatMap((t, i) => t.split('\n').map((text) => ({ text, page: i + 1 })));
         else {
           const imgs = this.ctx.int.ocr ? await rasterizePdf(file.buffer, pages) : null;
-          if (imgs) { ocrUsed = true; for (const [i, img] of imgs.entries()) { const r = await this.ctx.int.ocr!.recognize(img); meanConf = r.meanConfidence; lines.push(...r.lines.map((l) => ({ text: l.text, page: i + 1, confidence: l.confidence }))); } }
+          if (imgs) { ocrUsed = true; for (const [i, img] of imgs.entries()) { const r = await this.ocr(img); meanConf = r.meanConfidence; lines.push(...r.lines.map((l) => ({ text: l.text, page: i + 1, confidence: l.confidence }))); } }
         }
       } else if (this.ctx.int.ocr) {
         ocrUsed = true;
-        const r = await this.ctx.int.ocr.recognize(file.buffer);
+        const r = await this.ocr(file.buffer);
         meanConf = r.meanConfidence;
         lines = r.lines.map((l) => ({ text: l.text, page: 1, confidence: l.confidence }));
       }
     } catch (e) {
+      if (e instanceof ReadingUnavailable) { this.ctx.log.warn({ docId: id, err: e.message }, 'reading service unavailable'); return this.holdForReading(id, d.id, 'خدمة قراءة المستندات متوقفة مؤقتًا. ملفك محفوظ وسنكمل قراءته تلقائيًا.'); }
       this.ctx.log.error({ docId: id, err: String(e) }, 'document read failed');
-      return reject('تعذرت قراءة الملف، تأكد أنه غير تالف', s.mime);
+      return reject('تعذرت قراءة الملف، تأكد أنه غير تالف');
     }
-    // التخزين في مساحة خاصة باسم عشوائي بلا امتداد
-    await fs.mkdir(cfg.uploadDir, { recursive: true, mode: 0o700 });
-    const storage = newId();
-    await fs.writeFile(path.join(cfg.uploadDir, storage), file.buffer, { mode: 0o600 });
-    insert('processing', s.mime, null, { pages, storage });
-    if (replaceId) this.markReplaced(replaceId, id);
+    db.prepare('UPDATE documents SET pages=? WHERE id=?').run(pages, id);
 
     // ملف فيه أكثر من مستند (سجل + ضريبة + عنوان في PDF واحد): كل جزء مكتشف يُقرأ ويُعرض وحده
     const segments = splitByPages(lines, pages);

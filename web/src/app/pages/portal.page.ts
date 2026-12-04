@@ -4,7 +4,7 @@ import { Thread, type Msg } from '../chat/thread';
 import { VehicleCard, ExcelVehiclesCard, DriversCard } from '../chat/fleet-cards';
 import { LimitsCard, MoveCard, RefuelCard } from '../chat/ops-cards';
 import { streamInto } from '../chat/stream';
-import { RouterLink, Router } from '@angular/router';
+import { RouterLink, Router, ActivatedRoute } from '@angular/router';
 import { ReportSetup, ReportsManager, FiguresCard, AnswerCard, StationsCard, SuspendedReport } from '../chat/report-cards';
 
 type Mode = null | 'vehicle' | 'excel' | 'drivers' | 'limits' | 'move' | 'refuel' | 'reports' | 'report_setup' | 'stations' | 'answer' | 'figures';
@@ -116,7 +116,17 @@ export class PortalPage implements OnInit {
   private seq = 0;
   caps = computed<Caps | null>(() => this.ov()?.capabilities ?? null);
   writable = computed(() => (this.ov()?.branches ?? []).filter((b: any) => b.canWrite));
-  async ngOnInit() { await this.load(); }
+  private route = inject(ActivatedRoute);
+  async ngOnInit() {
+    await this.load();
+    // قادم من الصفحة الأولى: سؤال مكتوب في «اسأل مفتاح» أو إجراء مختار
+    const q = this.route.snapshot.queryParamMap;
+    if (this.me()?.user) {
+      const ask = q.get('ask'), open = q.get('open') as Mode;
+      if (ask) this.onText(ask.slice(0, 300));
+      else if (open) this.act(open as string);
+    }
+  }
   async load() {
     this.loading.set(true);
     try {

@@ -7,7 +7,7 @@ import { Api } from './core/api';
   imports: [RouterOutlet, RouterLink],
   template: `
     <header class="top">
-      <a routerLink="/register" class="brand" aria-label="مفتاح من سيارة آب — الرئيسية">
+      <a routerLink="/app" class="brand" aria-label="مفتاح من سيارة آب — الرئيسية">
         <img src="brand/miftah-mark.svg" alt="" width="34" height="34" />
         <span class="word"><b>مفتاح</b><small>من سيارة آب</small></span>
       </a>
@@ -18,7 +18,7 @@ import { Api } from './core/api';
       }
       <nav class="nav" aria-label="روابط">
         <a routerLink="/portal">البوابة</a>
-        @if (api.config()?.demoMode) { <a routerLink="/metrics">القياس</a> }
+        @if (api.config()?.demoMode) { <a routerLink="/metrics">القياس</a> <a routerLink="/admin">الإدارة</a> }
       </nav>
     </header>
     @if (inboxOpen()) {

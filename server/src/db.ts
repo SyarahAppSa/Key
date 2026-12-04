@@ -115,6 +115,33 @@ CREATE TABLE handoffs (id TEXT PRIMARY KEY, ref TEXT UNIQUE NOT NULL, draft_id T
     down: `DROP TABLE handoffs; DROP TABLE device_links; DROP TABLE doc_requests;
 ALTER TABLE documents DROP COLUMN page_to; ALTER TABLE documents DROP COLUMN page_from; ALTER TABLE documents DROP COLUMN parent_id;`,
   },
+  {
+    id: 5,
+    up: `
+-- بوابة الأدمن: الموظفون وأدوارهم (في الإنتاج تأتي الهوية من الدخول الموحد، والدور من هنا)
+CREATE TABLE staff_users (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL);
+-- سجل الإجراءات الإدارية: من، ماذا، على ماذا، لماذا، الأثر المعروض قبل التنفيذ، والنتيجة
+CREATE TABLE admin_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, staff_id TEXT, role TEXT, action TEXT NOT NULL,
+  target TEXT, reason TEXT, impact TEXT, result TEXT NOT NULL, ip TEXT);
+CREATE INDEX admin_audit_at ON admin_audit(at);
+-- أوامر التشغيل: إيقاف ميزة، وضع الصيانة، المزوّد المفضّل
+CREATE TABLE controls (key TEXT PRIMARY KEY, value TEXT NOT NULL, reason TEXT, updated_by TEXT, updated_at INTEGER NOT NULL);
+-- الحوادث: التنبيهات المتكررة لنفس المشكلة تُجمع في حادثة واحدة
+CREATE TABLE incidents (id TEXT PRIMARY KEY, key TEXT NOT NULL, service TEXT, title TEXT NOT NULL, severity TEXT NOT NULL, status TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 1, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, acked_by TEXT, acked_at INTEGER, resolved_at INTEGER, detail TEXT);
+CREATE INDEX incidents_open ON incidents(key, status);
+-- تكليف الطلبات: الموظف يستلم الطلب ويكمله من آخر خطوة محفوظة
+CREATE TABLE case_assignments (draft_id TEXT PRIMARY KEY, staff_id TEXT NOT NULL, claimed_at INTEGER NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'open', updated_at INTEGER NOT NULL);
+-- محتوى مفتاح المعتمد: الإجابات، مصادر المحطات، العملاء المسموح بنشرهم — كل نسخة بمن اقترحها ومن اعتمدها
+CREATE TABLE content_items (id TEXT NOT NULL, version INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, status TEXT NOT NULL,
+  proposed_by TEXT, proposed_at INTEGER NOT NULL, approved_by TEXT, approved_at INTEGER, note TEXT, PRIMARY KEY (id, version));
+CREATE INDEX content_items_kind ON content_items(kind, status);
+-- محاولات دخول الموظفين والوصول المرفوض (للوحة الأمان)
+CREATE TABLE security_events (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, actor TEXT, detail TEXT, ip TEXT);
+CREATE INDEX security_events_at ON security_events(at);
+`,
+    down: `DROP TABLE security_events; DROP TABLE content_items; DROP TABLE case_assignments; DROP TABLE incidents; DROP TABLE controls; DROP TABLE admin_audit; DROP TABLE staff_users;`,
+  },
 ];
 
 export function openDb(file: string): DB {

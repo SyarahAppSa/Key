@@ -8,7 +8,7 @@ import { pendingStore, newKey } from '../capture/pending';
 
 const KIND: Record<string, string> = { cr: 'السجل التجاري', vat: 'شهادة الضريبة', address: 'العنوان الوطني', authorization: 'خطاب التفويض', bundle: 'ملف مجمّع', unknown: 'غير معروف' };
 const FIELD_LABEL: Record<string, string> = { companyName: 'اسم المنشأة', crNumber: 'رقم السجل', vatNumber: 'الرقم الضريبي', addrShortCode: 'العنوان المختصر', addrBuildingNo: 'رقم المبنى', addrPostalCode: 'الرمز البريدي', addrCity: 'المدينة', addrDistrict: 'الحي', repName: 'اسم المفوض' };
-const DOC_STATUS: Record<string, [string, string]> = { split: ['تم الفرز', 'violet'], read: ['تمت القراءة', 'ok'], needs_review: ['تحتاج مراجعة', 'warn'], rejected: ['مرفوض', 'err'], processing: ['جاري القراءة', 'violet'], uploaded: ['تم الرفع', 'violet'] };
+const DOC_STATUS: Record<string, [string, string]> = { split: ['تم الفرز', 'violet'], read: ['تمت القراءة', 'ok'], needs_review: ['تحتاج مراجعة', 'warn'], rejected: ['مرفوض', 'err'], processing: ['جاري القراءة', 'violet'], pending_read: ['محفوظ — بانتظار القراءة', 'violet'], uploaded: ['تم الرفع', 'violet'] };
 
 /* ======================= رفع المستندات ======================= */
 const REQUIRED = ['cr', 'vat', 'address'];

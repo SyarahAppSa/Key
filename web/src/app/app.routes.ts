@@ -1,7 +1,8 @@
 import { Routes } from '@angular/router';
 
 export const routes: Routes = [
-  { path: '', pathMatch: 'full', redirectTo: 'register' },
+  { path: '', pathMatch: 'full', redirectTo: 'app' },
+  { path: 'app', loadComponent: () => import('./pages/home.page').then((m) => m.HomePage), title: 'مفتاح من سيارة آب' },
   { path: 'register', loadComponent: () => import('./pages/register.page').then((m) => m.RegisterPage), title: 'تسجيل الشركات | سيارة آب' },
   { path: 'register/classic', loadComponent: () => import('./pages/classic.page').then((m) => m.ClassicPage), title: 'التسجيل المعتاد | سيارة آب' },
   { path: 'miftah', loadComponent: () => import('./pages/miftah.page').then((m) => m.MiftahPage), title: 'سجّل مع مفتاح' },
@@ -13,6 +14,7 @@ export const routes: Routes = [
   { path: 'reports/:id', loadComponent: () => import('./pages/report.page').then((m) => m.ReportPage), title: 'تقرير الوقود | مفتاح' },
   { path: 'r/confirm/:token', loadComponent: () => import('./pages/recipient.page').then((m) => m.RecipientPage), data: { mode: 'confirm' }, title: 'تأكيد استلام التقارير | سيارة آب' },
   { path: 'r/stop/:token', loadComponent: () => import('./pages/recipient.page').then((m) => m.RecipientPage), data: { mode: 'stop' }, title: 'إيقاف استلام التقرير | سيارة آب' },
+  { path: 'admin', loadComponent: () => import('./pages/admin.page').then((m) => m.AdminPage), title: 'بوابة الإدارة | مفتاح' },
   { path: 'dev/outbox', loadComponent: () => import('./pages/outbox.page').then((m) => m.OutboxPage), title: 'رسائل التقارير التجريبية | مفتاح' },
   { path: '**', redirectTo: 'register' },
 ];

@@ -60,7 +60,17 @@ class Breaker {
 
 export class AiRouter {
   private breakers = new Map<string, Breaker>();
+  /** المزوّد المفضّل من لوحة الطوارئ، والمزوّدات المتوقفة (عطل محاكى أو فحص فاشل) */
+  prefer: () => 'auto' | 'openai' | 'claude' = () => 'auto';
+  blocked: (kind: 'openai' | 'claude') => boolean = () => false;
   constructor(public providers: LlmProvider[], public settings: AiSettings, private spentToday: () => number) {}
+
+  /** ترتيب المحاولة: المفضّل أولًا؛ المتوقف يُتخطى ويُسجَّل */
+  ordered() {
+    const pref = this.prefer();
+    const rank = (p: LlmProvider) => (this.blocked(providerKind(p)) ? 2 : pref !== 'auto' && providerKind(p) !== pref ? 1 : 0);
+    return [...this.providers].map((p, i) => ({ p, i })).sort((a, b) => rank(a.p) - rank(b.p) || a.i - b.i).map((x) => x.p);
+  }
 
   resetBreakers() { this.breakers.clear(); }
   breakerState() {
@@ -87,8 +97,12 @@ export class AiRouter {
 
     const canFallback = this.settings.fallbackEnabled && this.settings.fallbackTasks.includes(task);
     let tried = 0;
-    for (const p of this.providers) {
+    for (const p of this.ordered()) {
       if (opts.signal.aborted) break;
+      if (this.blocked(providerKind(p))) {
+        res.attempts.push({ provider: p.name, model: p.model, outcome: 'skipped_open_circuit', ttftMs: null, totalMs: 0, usage: { inputTokens: 0, outputTokens: 0 }, costUsd: 0 });
+        continue;
+      }
       if (tried >= (canFallback ? 2 : 1)) break;
       const br = this.breaker(p);
       if (!br.allow()) {
@@ -106,6 +120,7 @@ export class AiRouter {
       br.failure();
       if (a.outcome === 'interrupted') { res.interrupted = true; break; }
     }
+    if (res.servedBy && res.attempts.some((x) => x.outcome === 'skipped_open_circuit')) res.fallbackUsed = true;
     res.totalMs = Date.now() - t0;
     return res;
   }
@@ -151,4 +166,10 @@ export class AiRouter {
     res.action = v.data;
     return done('ok');
   }
+}
+
+/** نوع المزوّد في لوحة الطوارئ: المحاكي الأساسي يمثل OpenAI والاحتياطي يمثل Claude */
+export function providerKind(p: { name: string; model: string }): 'openai' | 'claude' {
+  if (p.name === 'openai' || p.model === 'demo-primary') return 'openai';
+  return 'claude';
 }

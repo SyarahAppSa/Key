@@ -218,8 +218,9 @@ export class JourneyService {
       next = a.outcome === 'existing_account' || a.outcome === 'pending_request_exists' ? 'existing_account'
         : a.accountStatus === 'pending_review' ? 'pending_review' : d.first_vehicle?.saved ? 'done' : 'first_vehicle';
     } else if (d.status === 'submitting') next = 'submitting';
-    else if (!active.some((x) => ['read', 'needs_review'].includes(x.status))) next = active.some((x) => ['uploaded', 'processing'].includes(x.status)) ? 'processing' : 'upload';
-    else if (active.some((x) => ['uploaded', 'processing'].includes(x.status))) next = 'processing';
+    // المستند المحفوظ بانتظار القراءة (توقف القراءة) يُعامل كقيد القراءة: لا نطلب من العميل إعادة رفعه
+    else if (!active.some((x) => ['read', 'needs_review'].includes(x.status))) next = active.some((x) => ['uploaded', 'processing', 'pending_read'].includes(x.status)) ? 'processing' : 'upload';
+    else if (active.some((x) => ['uploaded', 'processing', 'pending_read'].includes(x.status))) next = 'processing';
     else if (blocking.length || !auth.satisfied || !confirmed) next = 'review';
     else if (!phoneVerified) next = 'verify_phone';
     else if (this.ctx.cfg.registration.emailVerificationRequired && !emailVerified) next = 'verify_email';

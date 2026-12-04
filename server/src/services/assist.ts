@@ -105,6 +105,8 @@ export class AssistService {
   private rate = new Map<string, number[]>();
 
   private network: NetworkService;
+  /** ردود النماذج مفعّلة (لوحة الطوارئ)؛ عند الإيقاف تُجاب الأسئلة من الأنظمة والقواعد */
+  modelGate: () => boolean = () => true;
   constructor(private ctx: Ctx, providers?: LlmProvider[], private reports?: ReportsService) {
     this.network = new NetworkService(ctx);
     const a = ctx.cfg.ai;
@@ -189,7 +191,7 @@ export class AssistService {
     let route: RouteResult | null = null;
     let action: Action | null = null;
     let source: 'model' | 'rules' = 'rules';
-    if (!known && this.router.providers.length && this.allowRate(input.sessionId)) {
+    if (!known && this.modelGate() && this.router.providers.length && this.allowRate(input.sessionId)) {
       const req = { system: SYSTEM_PROMPT, user: userPrompt(red.text, pc), maxOutputTokens: this.ctx.cfg.ai.maxOutputTokens };
       this.demoCaps.set(req.user, { caps, branches: pc.branches });
       try {

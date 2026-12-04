@@ -4,7 +4,7 @@ export type JourneyEvent =
   | 'journey_started' | 'document_read' | 'document_needs_correction' | 'document_rejected' | 'field_corrected'
   | 'contact_completed' | 'review_confirmed' | 'otp_sent' | 'phone_verified' | 'otp_failed'
   | 'account_submitted' | 'account_opened' | 'account_pending_review' | 'redirect_existing' | 'support_requested'
-  | 'first_vehicle_preview' | 'first_vehicle_saved' | 'resumed' | 'classic_path';
+  | 'first_vehicle_preview' | 'first_vehicle_saved' | 'resumed' | 'classic_path' | 'document_pending_read' | 'staff_claimed' | 'staff_resolved';
 
 /** أحداث القياس تحمل مرجع المسودة وتوقيتًا فقط — بلا قيم مستندات أو بيانات اتصال */
 export function track(ctx: Ctx, draftId: string, event: JourneyEvent, meta?: Record<string, string | number | boolean>) {

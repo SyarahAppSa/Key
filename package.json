@@ -15,7 +15,8 @@
     "demo:data": "node server/scripts/generate-demo.mjs",
     "retention:sweep": "npm run retention:sweep -w server",
     "setup": "npm install && npm install --prefix web",
-    "e2e:reports": "node e2e/reports.mjs"
+    "e2e:reports": "node e2e/reports.mjs",
+    "e2e:portals": "node e2e/portals.mjs"
   },
   "engines": {
     "node": ">=22.13"

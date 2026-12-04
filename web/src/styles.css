@@ -37,6 +37,7 @@ p { margin: 0 0 8px; }
 .muted { color: var(--muted); }
 .small { font-size: 0.875rem; }
 .num { font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; display: inline-block; }
+td.num, th.num { display: table-cell; text-align: start; }
 
 .btn { appearance: none; border: 1px solid transparent; border-radius: 999px; padding: 10px 18px; font: inherit; font-weight: 500; cursor: pointer; background: var(--brand); color: #fff; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; }
 .btn:hover:not(:disabled) { background: var(--brand-ink); }

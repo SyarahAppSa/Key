@@ -445,6 +445,8 @@ export class ReportsService {
   }
 
   // ---------------- التشغيل والإرسال ----------------
+  /** بوابة إرسال التقارير (لوحة الطوارئ) */
+  sendGate: () => boolean = () => true;
   start() {
     const ms = this.ctx.cfg.reports.schedulerIntervalMs;
     if (!ms || this.timer) return;
@@ -496,8 +498,12 @@ export class ReportsService {
   }
 
   /** يرسل التسليمات المعلقة. عند غموض النتيجة يُستعلم عن الرسالة بمفتاحها قبل أي إعادة، فلا تتكرر */
-  async processDeliveries(now = Date.now()) {
-    const rows = this.ctx.db.prepare("SELECT * FROM report_deliveries WHERE status IN ('pending','retry') AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY created_at").all(now) as any[];
+  async processDeliveries(now = Date.now(), onlyKey?: string) {
+    // إرسال التقارير موقوف من لوحة الطوارئ: تبقى التسليمات معلقة وتُرسل عند الاستئناف
+    if (!this.sendGate()) return { sent: 0, failed: 0, skipped: 0, paused: true };
+    const rows = (onlyKey
+      ? this.ctx.db.prepare("SELECT * FROM report_deliveries WHERE key=? AND status IN ('pending','retry')").all(onlyKey)
+      : this.ctx.db.prepare("SELECT * FROM report_deliveries WHERE status IN ('pending','retry') AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY created_at").all(now)) as any[];
     let sent = 0, failed = 0, skipped = 0;
     for (const d of rows) {
       const claim = this.ctx.db.prepare("UPDATE report_deliveries SET status='sending', attempts=attempts+1, updated_at=? WHERE key=? AND status IN ('pending','retry')").run(now, d.key);
@@ -534,6 +540,46 @@ export class ReportsService {
       }
     }
     return { sent, failed, skipped };
+  }
+
+  // ---------------- إدارة الإرسال (لوحة الطوارئ) ----------------
+  /** التسليمات للوحة الإدارة: بلا أرقام جوال أو إيميلات، والمستلم باسمه فقط */
+  async adminDeliveries(filter: 'all' | 'stalled' = 'all', limit = 100) {
+    const where = filter === 'stalled' ? "WHERE d.status IN ('retry','failed') OR (d.status='pending' AND d.created_at < ?)" : 'WHERE d.created_at > ?';
+    const arg = filter === 'stalled' ? Date.now() - 15 * 60_000 : 0;
+    const rows = this.ctx.db.prepare(`SELECT d.key, d.schedule_id, d.channel, d.status, d.attempts, d.error, d.next_attempt_at, d.created_at, d.updated_at, d.message_id, r.user_id, s.account_id, s.frequency
+      FROM report_deliveries d LEFT JOIN report_recipients r ON r.id=d.recipient_id LEFT JOIN report_schedules s ON s.id=d.schedule_id ${where} ORDER BY d.updated_at DESC LIMIT ?`).all(arg, limit) as any[];
+    const out = [];
+    for (const r of rows) {
+      const u = r.user_id ? await this.ctx.int.identity.getUser(r.user_id).catch(() => null) : null;
+      out.push({ key: r.key, scheduleId: r.schedule_id, accountId: r.account_id, frequency: r.frequency, channel: r.channel, status: r.status, attempts: r.attempts, reason: r.error, nextAttemptAt: r.next_attempt_at, createdAt: r.created_at, updatedAt: r.updated_at, delivered: !!r.message_id, recipient: u?.name ?? '—' });
+    }
+    return out;
+  }
+  deliveryCounts(since = Date.now() - 86_400_000) {
+    const rows = this.ctx.db.prepare('SELECT status, COUNT(*) c FROM report_deliveries WHERE updated_at > ? GROUP BY status').all(since) as any[];
+    const c = Object.fromEntries(rows.map((r) => [r.status, r.c])) as Record<string, number>;
+    const stalled = (this.ctx.db.prepare("SELECT COUNT(*) c FROM report_deliveries WHERE status IN ('retry','failed') OR (status='pending' AND created_at < ?)").get(Date.now() - 15 * 60_000) as any).c;
+    return { sent: c.sent ?? 0, pending: (c.pending ?? 0) + (c.retry ?? 0) + (c.sending ?? 0), failed: c.failed ?? 0, skipped: (c.skipped ?? 0) + (c.cancelled ?? 0), stalled };
+  }
+  /**
+   * إعادة إرسال تسليم متعثر بلا تكرار: نسأل مزوّد الرسائل بالمفتاح أولًا؛ إن كانت الرسالة وصلت نسجلها «مرسلة» ولا نعيد.
+   * وإلا نعيد ضبط المحاولات ونرسل بالمفتاح نفسه (متساوي الأثر).
+   */
+  async adminRetry(key: string) {
+    const d = this.ctx.db.prepare('SELECT * FROM report_deliveries WHERE key=?').get(key) as any;
+    if (!d) throw new AppError(404, 'not_found', 'التسليم غير موجود');
+    if (d.status === 'sent') return { key, status: 'sent', duplicatePrevented: true };
+    if (!['retry', 'failed', 'pending'].includes(d.status)) throw new AppError(409, 'not_retryable', 'هذا التسليم لا يُعاد (ملغى أو المستلم غير مخوّل)');
+    const m = await this.ctx.int.messaging.getMessage(key).catch(() => null);
+    if (m) {
+      this.ctx.db.prepare("UPDATE report_deliveries SET status='sent', message_id=?, error=NULL, updated_at=? WHERE key=?").run(m.messageId, Date.now(), key);
+      return { key, status: 'sent', duplicatePrevented: true };
+    }
+    this.ctx.db.prepare("UPDATE report_deliveries SET status='retry', attempts=0, next_attempt_at=NULL, error=NULL, updated_at=? WHERE key=?").run(Date.now(), key);
+    const r = await this.processDeliveries(Date.now(), key);
+    const after = this.ctx.db.prepare('SELECT status, error FROM report_deliveries WHERE key=?').get(key) as any;
+    return { key, status: after.status, reason: after.error, paused: (r as any).paused ?? false, duplicatePrevented: false };
   }
 
   // ---------------- الحسابات المتوقفة ----------------

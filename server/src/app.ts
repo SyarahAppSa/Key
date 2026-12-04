@@ -29,6 +29,13 @@ import { registerRegistrationExtras } from './routes/registration-extras.js';
 import { registerReportsRoutes } from './routes/reports.js';
 import { ReportsService } from './services/reports.js';
 import { DemoReporting, DemoMessaging, DemoNetwork, DemoContent, DemoBilling } from './integrations/demo/extras.js';
+import { StaffService } from './services/staff.js';
+import { Controls, Health, Incidents, type ServiceKey, type Probe } from './services/ops.js';
+import { CasesService } from './services/cases.js';
+import { Board } from './services/board.js';
+import { ManagedContent, ManagedNetwork } from './services/content.js';
+import { registerAdminRoutes } from './routes/admin.js';
+import { providerKind } from './ai/router.js';
 
 declare module 'fastify' { interface FastifyRequest { sess: Session | null } }
 
@@ -58,6 +65,51 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
   const reports = new ReportsService(ctx);
   const assist = new AssistService(ctx, opts.aiProviders, reports);
   const fleetOps = new FleetOpsService(ctx);
+  // ---------------- التشغيل والإدارة ----------------
+  const staff = new StaffService(ctx);
+  const staffName = (id: string) => staff.get(id)?.name ?? null;
+  const controls = new Controls(ctx);
+  const content = new ManagedContent(ctx, int.content);
+  int.content = content;
+  int.network = new ManagedNetwork(int.network, content);
+  const cases = new CasesService(ctx, journey, documents, staffName);
+  const aiProbe = (kind: 'openai' | 'claude'): Probe => async () => {
+    const ps = assist.router.providers.filter((p) => providerKind(p) === kind);
+    if (!ps.length) return { state: 'not_configured', detail: 'لا يوجد مفتاح لهذا المزوّد' };
+    const br = assist.router.breakerState() as Record<string, string>;
+    const st = ps.map((p) => br[p.name === 'demo' ? p.model : p.name] ?? 'closed');
+    if (st.includes('open')) return { state: 'down', detail: 'قاطع الدائرة مفتوح بعد أخطاء متتالية' };
+    if (st.includes('half_open')) return { state: 'degraded', detail: 'يجرّب التعافي' };
+    return { state: 'ok', detail: ps.some((p) => p.name === 'demo') ? 'مزوّد محاكى (بيئة تجريبية)' : 'يعمل' };
+  };
+  const failuresByChannel = (ch: string) => (db.prepare("SELECT COUNT(*) c FROM report_deliveries WHERE channel=? AND status IN ('retry','failed') AND updated_at > ?").get(ch, Date.now() - 3_600_000) as any).c as number;
+  const probes: Record<ServiceKey, Probe> = {
+    login: async () => { await int.identity.getUser('__probe__'); return { state: 'ok', detail: 'يعمل' }; },
+    reading: async () => int.ocr ? { state: 'ok', detail: 'القراءة الآلية تعمل' } : { state: 'degraded', detail: 'قراءة الصور غير متاحة؛ ملفات PDF النصية تُقرأ' },
+    verification: async () => {
+      const fails = (db.prepare("SELECT COUNT(*) c FROM journey_events WHERE event='otp_failed' AND at > ?").get(Date.now() - 15 * 60_000) as any).c;
+      return fails >= cfg.admin.otpFailAlertCount ? { state: 'degraded', detail: `${fails} رمزًا خاطئًا خلال ١٥ دقيقة` } : { state: 'ok', detail: 'يعمل' };
+    },
+    syarah: async () => { await int.fleet.listBranches('__probe__'); return { state: 'ok', detail: core ? 'بيئة سيارة آب التجريبية' : 'يعمل' }; },
+    openai: aiProbe('openai'), claude: aiProbe('claude'),
+    whatsapp: async () => { const f = failuresByChannel('whatsapp'); return f >= 3 ? { state: 'degraded', detail: `${f} تسليمات متعثرة خلال ساعة` } : { state: 'ok', detail: 'يعمل' }; },
+    email: async () => { const f = failuresByChannel('email'); return f >= 3 ? { state: 'degraded', detail: `${f} تسليمات متعثرة خلال ساعة` } : { state: 'ok', detail: 'يعمل' }; },
+  };
+  let board: Board;
+  const health = new Health(ctx, probes, () => board?.evaluate());
+  // التنبيه مرة واحدة لكل حادثة: مفتاح ثابت للرسالة
+  const incidents = new Incidents(ctx, async (inc) => {
+    await int.messaging.sendEmail({ to: cfg.admin.alertEmail, subject: `[مفتاح] ${inc.severity === 'critical' ? 'حرج' : 'تنبيه'}: ${inc.title}`, text: `${inc.title}\nافتح لوحة الطوارئ: ${cfg.reports.publicUrl}/admin` }, `inc:${inc.id}`);
+  });
+  board = new Board(ctx, { controls, health, incidents, cases, docs: documents, reports, assist, staffName });
+  // بوابات الميزات
+  documents.readingGate = () => (!controls.feature('reading') ? 'أوقفنا قراءة المستندات مؤقتًا من لوحة الطوارئ' : health.isDown('reading') ? 'خدمة قراءة المستندات متعطلة' : null);
+  reports.sendGate = () => controls.feature('reports_send');
+  assist.modelGate = () => controls.feature('assist_ai');
+  assist.router.prefer = () => controls.aiPreference();
+  assist.router.blocked = (k) => health.outages.has(k);
+  health.start();
+
   const recovered = fleet.recoverInterrupted();
   if (recovered) app.log.warn({ recovered }, 'interrupted batches marked for retry');
 
@@ -65,6 +117,8 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
   await app.register(multipart, { limits: { fileSize: cfg.upload.maxBytes + 1, files: 1, fields: 5 } });
 
   const COOKIE = 'mft_sid';
+  /** مسارات لا يوقفها وضع الصيانة: الدخول والخروج، أدوات التجربة، والمحادثة (تجيب برسالة الصيانة) */
+  const CONTROL_EXEMPT = ['/api/pilot', '/api/logout', '/api/demo/', '/api/dev/', '/api/assist/', '/api/resume/'];
   app.decorateRequest('sess', null);
   app.addHook('onRequest', async (req) => {
     const raw = req.cookies[COOKIE];
@@ -73,6 +127,16 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
     // حماية CSRF لطلبات التعديل: ترويسة مخصصة لا ترسلها النماذج العابرة للمواقع
     if (req.url.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers['x-miftah'] !== '1')
       throw new AppError(403, 'csrf', 'طلب غير مسموح');
+    // وضع الصيانة وإيقاف الميزات: يُرفض التعديل من العملاء مع رسالة، والطلبات تبقى محفوظة في خطوتها
+    const url = req.url.split('?')[0];
+    if (url.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !url.startsWith('/api/admin/') && !CONTROL_EXEMPT.some((p) => url.startsWith(p))) {
+      const m = controls.maintenance();
+      if (m.on) throw new AppError(503, 'maintenance', m.message);
+      if (req.method === 'POST' && url === '/api/drafts' && !controls.feature('registration'))
+        throw new AppError(503, 'feature_paused', 'التسجيل الجديد متوقف مؤقتًا. جرّب بعد قليل، أو كمل طلبًا سابقًا برقمه.');
+      if (req.method === 'POST' && (/^\/api\/drafts\/[^/]+\/documents$/.test(url) || url === '/api/handoff/upload') && !controls.feature('uploads'))
+        throw new AppError(503, 'feature_paused', 'رفع المستندات متوقف مؤقتًا. طلبك محفوظ، وارجع ارفع من نفس الخطوة بعد قليل.');
+    }
   });
   app.addHook('onSend', async (_req, reply, payload) => {
     reply.header('X-Content-Type-Options', 'nosniff');
@@ -111,6 +175,8 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
     demoMode: cfg.demoMode, miftahAvailable: flagFor(req.sess, req.sess?.account_id), rollout: cfg.flag.rollout,
     upload: { maxBytes: cfg.upload.maxBytes, maxPages: cfg.upload.maxPages, maxFiles: cfg.upload.maxFilesPerDraft, accept: ['application/pdf', 'image/jpeg', 'image/png'] },
     emailVerificationRequired: cfg.registration.emailVerificationRequired, ocr: !!int.ocr, journeyTargetSeconds: cfg.journeyTargetSeconds,
+    maintenance: controls.maintenance().on ? { on: true, message: controls.maintenance().message } : { on: false },
+    features: { registration: controls.feature('registration'), uploads: controls.feature('uploads'), reading: !documents.readingGate(), reports: controls.feature('reports_send') },
   }));
   app.post('/api/pilot', async (req, reply) => {
     const code = String(body(req).code ?? '');
@@ -346,6 +412,48 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
   reports.start();
   app.addHook('onClose', async () => reports.stop());
   registerRegistrationExtras(app, { ctx, journey, documents, draftOf });
+  registerAdminRoutes(app, { ctx, staff, controls, health, incidents, board, cases, docs: documents, reports, content });
+  app.addHook('onClose', async () => health.stop());
+
+  // ---------------- بوابة العميل: الصفحة الأولى حسب حالة الحساب ----------------
+  app.get('/api/customer/home', async (req) => {
+    const s = req.sess;
+    const u = s?.user_id ? await int.identity.getUser(s.user_id) : null;
+    const m = controls.maintenance();
+    const d = s ? journey.latestForSession(s.id) : null;
+    let draft = null;
+    if (d) {
+      const dg = cases.diagnose(d);
+      const v = dg.view;
+      draft = {
+        id: d.id, ref: d.ref, next: v.next, stage: v.stage, progress: v.progress, step: STEP_LABEL[v.next] ?? v.next,
+        reason: v.next === 'done' ? null : customerReason(v, dg.pendingRead),
+        nextAction: NEXT_ACTION[v.next] ?? null,
+        remaining: v.blocking.map((b: any) => b.label), documents: v.documents.filter((x: any) => !x.replaced && x.status !== 'split').map((x: any) => ({ kind: x.kind, status: x.status })),
+        account: v.account ? { accountId: v.account.accountId, status: v.account.accountStatus } : null,
+        updatedAt: d.updated_at, ...cases.customerStatus(d),
+      };
+    }
+    const mode = u ? 'existing' : draft && draft.next !== 'done' ? 'draft' : 'new';
+    let account = null;
+    let schedules: unknown[] = [];
+    if (u) {
+      const [branches, vehicles] = await Promise.all([int.fleet.listBranches(u.accountId), int.fleet.listVehicles(u.accountId)]);
+      const vis = visibleBranchIds(u, branches);
+      account = { name: u.name, role: u.role, accountId: u.accountId, status: core.accountStatus(u.accountId), vehicles: vehicles.filter((x) => vis.includes(x.branchId)).length, branches: branches.filter((b) => vis.includes(b.id)).map((b) => b.name), canWrite: u.role !== 'viewer' };
+      schedules = await reports.list(u).catch(() => []);
+    }
+    const f = { registration: controls.feature('registration'), uploads: controls.feature('uploads'), reports: controls.feature('reports_send') };
+    const actions = mode === 'existing'
+      ? [
+        ...(account!.canWrite ? [{ id: 'add_vehicle', label: 'أضف مركبة' }, { id: 'add_driver', label: 'أضف سائقًا' }, { id: 'limits', label: 'عدّل حدود الوقود' }] : []),
+        { id: 'report', label: 'تقرير الآن' }, { id: 'schedule', label: 'جدول تقريرًا' }, { id: 'stations', label: 'محطات قريبة' }, { id: 'account', label: 'أسئلة الحساب' },
+      ]
+      : mode === 'draft'
+        ? [{ id: 'continue', label: `كمل: ${draft!.step}` }, { id: 'handoff', label: 'أكمل مع موظف' }]
+        : [...(f.registration ? [{ id: 'register', label: 'ابدأ التسجيل' }] : []), { id: 'resume', label: 'عندي رقم طلب' }, { id: 'stations', label: 'المحطات والتغطية' }, { id: 'customers', label: 'عملاؤنا' }];
+    return { mode, maintenance: m.on ? { on: true, message: m.message } : { on: false }, features: f, user: u ? { name: u.name, role: u.role } : null, account, draft, actions, schedules };
+  });
 
   // ---------------- الواجهة ----------------
   if (fs.existsSync(cfg.webDist)) {
@@ -356,5 +464,16 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
     });
   }
 
-  return { app, ctx, core, verification, journey, fleet, sessions, assist, fleetOps, reports, messaging: demoMessaging };
+  return { app, ctx, core, verification, journey, fleet, sessions, assist, fleetOps, reports, messaging: demoMessaging, documents, staff, controls, health, incidents, board, cases, content };
+}
+
+const STEP_LABEL: Record<string, string> = { upload: 'رفع المستندات', processing: 'قراءة المستندات', review: 'مراجعة البيانات', verify_phone: 'التحقق من الجوال', verify_email: 'التحقق من البريد', submit: 'إرسال الطلب', submitting: 'فتح الحساب', first_vehicle: 'إضافة أول مركبة', pending_review: 'مراجعة سيارة آب', existing_account: 'حساب قائم', done: 'مكتمل' };
+const NEXT_ACTION: Record<string, string> = { upload: 'ارفع المستندات الناقصة', processing: 'ننتظر قراءة مستنداتك', review: 'راجع بياناتك وأكدها', verify_phone: 'أدخل رمز التحقق على جوالك', verify_email: 'أدخل رمز التحقق على بريدك', submit: 'أرسل الطلب لفتح الحساب', submitting: 'ننتظر رد سيارة آب', first_vehicle: 'أضف أول مركبة وحدّد حدها', pending_review: 'ننتظر مراجعة سيارة آب، ونرسل لك عند التفعيل', existing_account: 'سجّل دخولك بحسابك القائم' };
+/** سبب التوقف بلغة العميل — بلا قيم حقول */
+function customerReason(v: any, pendingRead: number) {
+  if (pendingRead) return 'مستنداتك محفوظة، وقراءتها متوقفة مؤقتًا. نكملها تلقائيًا ولا تحتاج تعيد الرفع.';
+  if (v.blocking.some((b: any) => b.status === 'conflict')) return 'فيه قيم مختلفة بين المستندات، اختر الصحيحة.';
+  if (v.documents.some((x: any) => !x.replaced && (x.status === 'rejected' || x.status === 'needs_review'))) return 'أحد المستندات يحتاج نسخة أوضح.';
+  if (v.next === 'review' && v.blocking.length) return `باقي: ${v.blocking.slice(0, 3).map((b: any) => b.label).join('، ')}`;
+  return null;
 }
