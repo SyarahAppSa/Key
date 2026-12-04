@@ -4,6 +4,9 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { setup, type Client } from './helpers.js';
+import { extraFleet } from '../src/integrations/demo/extras.js';
+/** مركبات فرع الرياض في البيانات التجريبية (VH-1 + الأسطول الموسّع) */
+const RUH_N = 1 + extraFleet().filter((v) => v.b === 'BR-RUH').length;
 
 let t: Awaited<ReturnType<typeof setup>>;
 const login = async (userId: string) => { const c = t.client(); await c.post('/api/demo/login', { userId }); return c; };
@@ -20,17 +23,18 @@ const veh = async (c: Client, id: string) => (await c.get('/api/fleet/overview')
 describe('تعديل حدود الوقود', () => {
   it('«غيّر حد مركبات فرع الرياض إلى ١٥٠ لتر أسبوعيًا»: معاينة بالحالي والجديد ثم نتيجة فعلية', async () => {
     const p = (await owner.post('/api/fleet/ops/limits/preview', { branchId: 'BR-RUH', policy: { value: 150, unit: 'liter', period: 'weekly' } })).body;
-    expect(p.counts).toMatchObject({ total: 1, accepted: 1 });
-    expect(p.rows[0]).toMatchObject({ plate: 'ا ب ح 1234', branchName: 'فرع الرياض', status: 'ok' });
-    expect(p.rows[0].currentText).toContain('60');
-    expect(p.rows[0].nextText).toContain('150');
-    expect(p.rows[0].next.fuelType).toBe('diesel'); // نوع الوقود يبقى كما هو
+    expect(p.counts).toMatchObject({ total: RUH_N, accepted: RUH_N });
+    const row = p.rows.find((x: any) => x.plate === 'ا ب ح 1234');
+    expect(row).toMatchObject({ plate: 'ا ب ح 1234', branchName: 'فرع الرياض', status: 'ok' });
+    expect(row.currentText).toContain('60');
+    expect(row.nextText).toContain('150');
+    expect(row.next.fuelType).toBe('diesel'); // نوع الوقود يبقى كما هو
     const r = (await owner.post('/api/fleet/ops/commit', { previewId: p.previewId, hash: p.hash })).body;
-    expect(r).toMatchObject({ status: 'completed', saved: 1, failed: 0 });
+    expect(r).toMatchObject({ status: 'completed', saved: RUH_N, failed: 0 });
     expect((await veh(owner, 'VH-1')).policy).toEqual({ fuelType: 'diesel', value: 150, unit: 'liter', period: 'weekly' });
     // إعادة الاعتماد لا تكرر
     const again = (await owner.post('/api/fleet/ops/commit', { previewId: p.previewId, hash: p.hash })).body;
-    expect(again).toMatchObject({ saved: 1, failed: 0 });
+    expect(again).toMatchObject({ saved: RUH_N, failed: 0 });
   });
 
   it('يرفض حدًا يتجاوز سقف الفرع ويعرض السبب', async () => {
@@ -44,7 +48,7 @@ describe('تعديل حدود الوقود', () => {
     expect((await ruh.post('/api/fleet/ops/limits/preview', { vehicleIds: ['VH-2'], policy: { value: 50 } })).status).toBe(404);
     const ok = await ruh.post('/api/fleet/ops/limits/preview', { branchId: 'BR-RUH', policy: { value: 50 } });
     expect(ok.status).toBe(200);
-    expect(ok.body.counts.accepted).toBe(1);
+    expect(ok.body.counts.accepted).toBe(RUH_N);
   });
 
   it('الاطلاع فقط لا يعدّل، وحساب آخر لا يصل لمركبات الحساب', async () => {

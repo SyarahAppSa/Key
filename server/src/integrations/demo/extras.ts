@@ -13,6 +13,31 @@ const DAY = 86_400_000;
 function rng(seed: number) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 const PRICE: Record<string, number> = { diesel: 1.66, '91': 2.18, '95': 2.33 };
 
+/** أسطول تجريبي موسّع: يكمّل حساب النخبة إلى ٥٠ مركبة، لكل واحدة سائق وسجل تعبئة */
+const PLATE_LETTERS: [string, string][] = [['ا','A'],['ب','B'],['ح','J'],['د','D'],['ر','R'],['س','S'],['ص','X'],['ط','T'],['ع','E'],['ق','G'],['ك','K'],['ل','L'],['م','Z'],['ن','N'],['ه','H'],['و','U'],['ى','V']];
+const FIRST = ['محمد','عبدالله','فهد','سلطان','ناصر','بندر','ماجد','يوسف','عمر','خالد','سعد','فيصل','حمد','راشد','منصور','عادل','هاني','وليد','طلال','ياسر','زياد'];
+const LAST = ['القحطاني','الغامدي','الدوسري','الشمري','المطيري','العتيبي','الزهراني','الحربي','السبيعي','البقمي','الشهراني','العنزي','الرشيدي','المالكي','الجهني','السهلي'];
+export const DEMO_FLEET_SIZE = 50;
+export function extraFleet() {
+  const r = rng(5050);
+  const pick = <T,>(a: T[]) => a[Math.floor(r() * a.length)];
+  const branches = ['BR-RUH', 'BR-RUH', 'BR-JED', 'BR-DMM'];
+  const out: { id: string; b: string; key: string; display: string; fuel: string; limit: number; perDay: number; from: number; driver: { id: string; name: string; phone: string } }[] = [];
+  for (let i = 9; i <= DEMO_FLEET_SIZE + 1; i++) { // ٧ مركبات أصلية في حساب النخبة + ٤٣ = ٥٠
+    const l = [pick(PLATE_LETTERS), pick(PLATE_LETTERS), pick(PLATE_LETTERS)];
+    const num = String(8100 + i);
+    const roll = r();
+    const fuel = roll < 0.6 ? 'diesel' : roll < 0.85 ? '91' : '95';
+    out.push({
+      id: `VH-${i}`, b: branches[i % branches.length], key: l.map((x) => x[1]).join('') + num, display: l.map((x) => x[0]).join(' ') + ' ' + num,
+      fuel, limit: fuel === 'diesel' ? 60 + Math.round(r() * 4) * 10 : 40 + Math.round(r() * 6) * 10, // ضمن سقف الفروع (جدة ١٠٠ لتر يوميًا)
+      perDay: 0.4 + r() * 0.6, from: 30 + Math.floor(r() * 110),
+      driver: { id: `DR-${i}`, name: `${pick(FIRST)} ${pick(LAST)}`, phone: `+9665000005${String(i).padStart(2, '0')}` },
+    });
+  }
+  return out;
+}
+
 /** مركبات وسجل عمليات اصطناعي للتقارير؛ تُستدعى من DemoCore.seed */
 export function seedReporting(core: DemoCore, now = Date.now()) {
   const veh = (id: string, a: string, b: string, key: string, display: string, fuelType: string, value: number) =>
@@ -21,6 +46,12 @@ export function seedReporting(core: DemoCore, now = Date.now()) {
   veh('VH-6', 'ACC-DEMO-1', 'BR-JED', 'KSN7002', 'ك س ن 7002', 'diesel', 90);
   veh('VH-7', 'ACC-DEMO-1', 'BR-JED', 'ADR7003', 'ا د ر 7003', '95', 60);
   veh('VH-8', 'ACC-DEMO-1', 'BR-DMM', 'BSA7004', 'ب ص ا 7004', 'diesel', 100);
+  const extra = extraFleet();
+  for (const v of extra) {
+    veh(v.id, 'ACC-DEMO-1', v.b, v.key, v.display, v.fuel, v.limit);
+    core.put('driver', v.driver.id, 'ACC-DEMO-1', v.driver.phone, { id: v.driver.id, accountId: 'ACC-DEMO-1', name: v.driver.name, phone: v.driver.phone, inviteStatus: 'accepted' });
+    core.put('link', v.id, 'ACC-DEMO-1', v.id, { vehicleId: v.id, driverIds: [v.driver.id] });
+  }
   // حساب متوقف مع سجل سابق (لطلب تقرير فترة الاستخدام)
   core.put('account', 'ACC-SAHEL', 'ACC-SAHEL', '4030777888', { id: 'ACC-SAHEL', crNumber: '4030777888', name: 'مؤسسة الساحل للتجارة', status: 'suspended', suspendedAt: now - 60 * DAY });
   core.put('branch', 'BR-SH-HQ', 'ACC-SAHEL', 'HQ', { id: 'BR-SH-HQ', accountId: 'ACC-SAHEL', code: 'HQ', name: 'الفرع الرئيسي' });
@@ -39,6 +70,7 @@ export function seedReporting(core: DemoCore, now = Date.now()) {
     { id: 'VH-3', a: 'ACC-RUWAD', b: 'BR-RW-HQ', plate: 'ك ل م 9999', fuel: 'diesel', perDay: 1.0, from: 90, to: 0 },
     { id: 'VH-S1', a: 'ACC-SAHEL', b: 'BR-SH-HQ', plate: 'س ه ل 1001', fuel: 'diesel', perDay: 1.0, from: 400, to: 62 },
     { id: 'VH-S2', a: 'ACC-SAHEL', b: 'BR-SH-HQ', plate: 'س ه ل 1002', fuel: '91', perDay: 0.8, from: 330, to: 62 },
+    ...extra.map((v) => ({ id: v.id, a: 'ACC-DEMO-1', b: v.b, plate: v.display, fuel: v.fuel, perDay: v.perDay, from: v.from, to: 0 })),
   ];
   const r = rng(20261204);
   const stmt = core.db.prepare('INSERT OR REPLACE INTO ent(kind,id,account_id,k,data) VALUES(?,?,?,?,?)');

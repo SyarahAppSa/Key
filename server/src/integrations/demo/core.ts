@@ -65,6 +65,8 @@ export class DemoCore {
       CREATE UNIQUE INDEX IF NOT EXISTS ent_k ON ent(kind, account_id, k);
       CREATE TABLE IF NOT EXISTS ops (key TEXT PRIMARY KEY, result TEXT NOT NULL)`);
     if (!this.get('account', 'ACC-DEMO-1')) this.seed();
+    // ترقية بيانات عرض قديمة إلى الأسطول الموسّع (٥٠ مركبة) دون مسح ما أُنشئ فيها
+    else if (!this.get('vehicle', 'VH-51')) seedReporting(this, Date.now());
   }
   /** إعادة ضبط البيانات الاصطناعية للعرض (وضع العرض فقط) */
   reset() { this.db.exec('DELETE FROM ent; DELETE FROM ops;'); this.faults.clear(); this.seed(); }

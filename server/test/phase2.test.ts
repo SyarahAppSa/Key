@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { setup, registerAlofoq, waitBatch, XL, type Client } from './helpers.js';
+import { extraFleet } from '../src/integrations/demo/extras.js';
 
 const DIESEL60 = { fuelType: 'diesel', value: 60, unit: 'liter', period: 'daily' };
 const xl = (c: Client, kind: string, file: string) => c.upload(`/api/fleet/excel/${kind}`, file, fs.readFileSync(path.join(XL, file)));
@@ -43,7 +44,8 @@ describe('٠٧ Excel به تكرار وأخطاء واستثناء فرع', () =
     const b = await waitBatch(c, cm.batchId);
     expect(b.counts).toMatchObject({ total: 22, saved: 22 });
     const ov = (await c.get('/api/fleet/overview')).body;
-    const jed = ov.vehicles.filter((v: any) => v.branchId === 'BR-JED' && v.policy?.value === 80);
+    const seeded = new Set(extraFleet().map((v) => v.id));
+    const jed = ov.vehicles.filter((v: any) => !seeded.has(v.id) && v.branchId === 'BR-JED' && v.policy?.value === 80);
     expect(jed).toHaveLength(5);
     // معاينة قديمة لا تُعتمد مرة ثانية كدفعة جديدة
     expect((await c.post('/api/fleet/commit', { previewId: fixed.previewId, hash: fixed.hash })).body.replay).toBe(true);
