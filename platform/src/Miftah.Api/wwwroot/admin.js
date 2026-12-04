@@ -8,7 +8,7 @@ const FEAT = { registration: 'التسجيل الجديد', uploads: 'رفع ا�
 
 async function route() {
   clearInterval(timer);
-  const [, page, id] = (location.hash || '#/board').split('/');
+  const [, page = 'board', id] = (location.hash || '#/board').split('?')[0].split('/');
   try {
     if (!me) { const b = await api('GET', '/api/admin/board').catch(e => { if (e.status === 401) return null; throw e; }); if (!b) return login(); me = b.me; }
     nav(page);
@@ -20,13 +20,40 @@ async function route() {
   } catch (e) { if (e.status === 401) { me = null; return login(); } app.innerHTML = `<div class="card"><div class="note err">${esc(e.message)}</div></div>`; }
 }
 window.addEventListener('hashchange', route);
+const ICON = {
+  board: '<rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="3.25"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="3.25"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/>',
+  cases: '<path d="M7 3.5h7l4.5 4.5v11a2 2 0 0 1-2 2h-9.5a2 2 0 0 1-2-2v-13.5a2 2 0 0 1 2-2z"/><path d="M14 3.5V8h4.5M8.5 12.5h7M8.5 16h5"/>',
+  outbox: '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="m4.5 7 7.5 6 7.5-6"/>',
+  staff: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="10" r="3"/><path d="M6.5 18.2c1.3-2 3.2-3 5.5-3s4.2 1 5.5 3"/>',
+  audit: '<path d="M7 3.5h10a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-10a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/><path d="M9 8.5h6M9 12h6M9 15.5h3.5"/>',
+  portal: '<path d="M4.5 13a7.5 7.5 0 0 1 15 0"/><rect x="3.5" y="13" width="4" height="6" rx="1.5"/><rect x="16.5" y="13" width="4" height="6" rx="1.5"/>',
+  chev: '<path d="m14.5 7-5 5 5 5"/>',
+};
+const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+const TITLES = { board: 'لوحة الطوارئ', cases: 'الطلبات', outbox: 'الصندوق الصادر', staff: 'الموظفون والصلاحيات', audit: 'سجل التدقيق' };
+let casesOpen = true;
 function nav(page = 'board') {
-  const items = [['board', 'لوحة الطوارئ', 'board.view'], ['cases', 'الطلبات', 'cases.view'], ['outbox', 'الصندوق الصادر', 'board.view'], ['staff', 'الموظفون', 'staff.manage'], ['audit', 'سجل التدقيق', 'audit.view']];
-  $('#nav').innerHTML = items.filter(i => can(i[2])).map(([k, t]) => `<a href="#/${k}" class="${k === page ? 'on' : ''}">${t}</a>`).join('') + `<button id="lo">${esc(me.name)} · خروج</button>`;
+  document.body.classList.remove('out');
+  const f = new URLSearchParams(location.hash.split('?')[1] || '').get('f') || '';
+  const items = [['board', 'board.view'], ['cases', 'cases.view'], ['outbox', 'board.view'], ['staff', 'staff.manage'], ['audit', 'audit.view']];
+  const sub = [['', 'كل الطلبات'], ['stuck', 'الطلبات المتوقفة'], ['failed', 'طلبات بها خطأ']];
+  $('#nav').innerHTML = items.filter(i => can(i[1])).map(([k]) => k === 'cases'
+    ? `<button class="item ${page === k ? 'on' : ''}" id="casesBtn" aria-expanded="${casesOpen}"><span class="ic">${svg(k)}</span><span class="lb">${TITLES[k]}</span><span class="chev">${svg('chev')}</span></button>
+       <div class="sub" ${casesOpen ? '' : 'hidden'}>${sub.map(([v, t]) => `<a href="#/cases?f=${v}" class="${page === 'cases' && f === v ? 'on' : ''}">${t}</a>`).join('')}</div>`
+    : `<a class="item ${page === k ? 'on' : ''}" href="#/${k}" ${page === k ? 'aria-current="page"' : ''}><span class="ic">${svg(k)}</span><span class="lb">${TITLES[k]}</span></a>`).join('')
+    + `<div class="sep"></div><a class="item" href="/" target="_blank" rel="noopener"><span class="ic">${svg('portal')}</span><span class="lb">بوابة العميل</span></a>`;
+  $('#casesBtn') && ($('#casesBtn').onclick = () => { casesOpen = !casesOpen; nav(page); });
+  $('#title').textContent = TITLES[page] || 'لوحة الإدارة';
+  $('#who').innerHTML = `<span class="chip"><span class="avatar">${esc(me.name.trim()[0] || '؟')}</span><span><b>${esc(me.name)}</b><small>${esc(me.roleLabel || me.role)}</small></span></span><button id="lo" class="small">خروج</button>`;
   $('#lo').onclick = async () => { await api('POST', '/api/admin/logout'); me = null; login(); };
+  document.body.classList.remove('menu');
 }
+$('#burger').onclick = () => document.body.classList.toggle('menu');
+$('#scrim').onclick = () => document.body.classList.remove('menu');
+$('#collapse').onclick = () => { document.body.classList.toggle('mini'); localStorage.setItem('mft-mini', document.body.classList.contains('mini') ? '1' : ''); };
+if (localStorage.getItem('mft-mini')) document.body.classList.add('mini');
 async function login() {
-  $('#nav').innerHTML = '';
+  document.body.classList.add('out'); $('#title').textContent = 'دخول الموظفين';
   const demo = await api('GET', '/api/admin/demo-staff').catch(() => []);
   app.innerHTML = `<section class="card" style="max-width:480px;margin:auto"><h2>دخول الموظفين</h2>
     <form id="lf"><label for="sid">رقم الموظف</label><input id="sid" required autocomplete="username"><label for="key">مفتاح الدخول</label><input id="key" type="password" autocomplete="current-password"><div style="margin-top:12px"><button class="primary">دخول</button></div></form>
@@ -95,7 +122,7 @@ async function cases() {
   <section class="card"><div class="tablewrap"><table class="stack"><thead><tr><th>الطلب</th><th>المنشأة</th><th>الخطوة</th><th>الحساب</th><th>الزمن</th><th>المسؤول</th><th>آخر تحديث</th></tr></thead><tbody>
   ${list.map(r => `<tr><td data-l="الطلب"><a href="#/cases/${r.id}">${esc(r.ref)}</a></td><td data-l="المنشأة">${esc(r.company || '—')}</td><td data-l="الخطوة">${esc(r.step)}${r.lastError ? `<div class="muted">${esc(r.lastError)}</div>` : ''}</td>
     <td data-l="الحساب">${esc(r.account || '—')}</td><td data-l="الزمن">${r.seconds != null ? num(r.seconds, 1) + ' ث' : '—'}</td><td data-l="المسؤول">${esc(r.staff || '—')}</td><td data-l="آخر تحديث">${when(r.updatedAt)}</td></tr>`).join('')}
-  </tbody></table></div></section>`;
+  </tbody></table></div>${list.length ? "" : "<p class=\"muted\">لا توجد طلبات في هذا التصنيف.</p>"}</section>`;
 }
 async function caseView(id) {
   const c = await api('GET', `/api/admin/registrations/${id}`);
