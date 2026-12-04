@@ -5,6 +5,7 @@ import { Thread, type Msg } from '../chat/thread';
 import { streamInto } from '../chat/stream';
 import { AnswerCard, ReportsManager, StationsCard } from '../chat/report-cards';
 import { Progress } from './progress';
+import { ReferralCard } from '../referral/referral-card';
 
 const DOC: Record<string, string> = { cr: 'السجل التجاري', vat: 'الشهادة الضريبية', address: 'العنوان الوطني', authorization: 'خطاب التفويض', unknown: 'مستند', bundle: 'ملف مجمّع' };
 const DOC_ST: Record<string, [string, string]> = { read: ['مقروء', 'ok'], needs_review: ['يحتاج مراجعة', 'warn'], rejected: ['مرفوض', 'err'], pending_read: ['محفوظ — بانتظار القراءة', 'violet'], processing: ['قيد القراءة', 'violet'], uploaded: ['تم الرفع', 'violet'] };
@@ -16,7 +17,7 @@ const ROLE: Record<string, string> = { owner: 'مالك الحساب', admin: '�
  */
 @Component({
   selector: 'app-home',
-  imports: [Thread, RouterLink, AnswerCard, StationsCard, ReportsManager, Progress],
+  imports: [Thread, RouterLink, AnswerCard, StationsCard, ReportsManager, Progress, ReferralCard],
   template: `
     @if (h(); as h) {
       @if (h.maintenance.on) { <div class="note warn maint" role="status" data-testid="maintenance">{{ h.maintenance.message }}</div> }
@@ -75,6 +76,13 @@ const ROLE: Record<string, string> = { owner: 'مالك الحساب', admin: '�
           <p class="muted small">ما عندك طلبات مفتوحة على هذا الجهاز. @if (!h.user) { عندك رقم طلب من جهاز آخر؟ <a routerLink="/miftah" [queryParams]="{ resume: 1 }">استرجعه</a> }</p>
         }
       </section>
+
+      @if (h.referral) {
+        <section class="stack" aria-labelledby="inv-h" data-testid="referral" id="referral">
+          <h2 id="inv-h">ادعُ شركة واكسب</h2>
+          <mft-referral [r]="h.referral" />
+        </section>
+      }
 
       @if (h.user) {
         <section class="stack" aria-labelledby="rep-h" data-testid="my-reports">
@@ -153,6 +161,7 @@ export class HomePage implements OnInit {
       case 'stations': return this.ask('وين أقرب محطة؟');
       case 'customers': return this.ask('مين عملاءكم؟');
       case 'account': return this.ask('كم رصيد المحفظة؟');
+      case 'invite': return document.getElementById('referral')?.scrollIntoView({ behavior: 'smooth' });
       default: return go('/portal', { open: id });
     }
   }

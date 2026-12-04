@@ -54,6 +54,8 @@ function policyErrors(caps: FuelCapabilities, p: PolicyInput): string[] {
 }
 
 export class FleetService {
+  /** يُستدعى بعد حفظ أول مركبة لطلب تسجيل (مثلًا لاحتساب مكافأة الدعوة) */
+  onFirstVehicle?: (draftId: string) => void;
   constructor(private ctx: Ctx, private journey: JourneyService) {}
 
   /** عند بدء الخادم: دفعات انقطعت بإعادة التشغيل تصبح قابلة لإعادة المحاولة (الخطوات الناجحة محفوظة ولا تُكرر) */
@@ -346,6 +348,7 @@ export class FleetService {
     const r = j.parse<any>(saved.result);
     this.journey.save(d, { first_vehicle: { saved: true, batchId, vehicleId: r.vehicleId, plateDisplay: r.plateDisplay, vehicleStatus: r.vehicleStatus, policy: r.policy }, status: 'completed' });
     track(this.ctx, d.id, 'first_vehicle_saved');
+    try { this.onFirstVehicle?.(d.id); } catch (e) { this.ctx.log.warn({ err: (e as Error).message }, 'first vehicle hook failed'); }
   }
 
   batch(user: PortalUser, batchId: string) {

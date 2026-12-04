@@ -36,6 +36,8 @@ import { Board } from './services/board.js';
 import { ManagedContent, ManagedNetwork } from './services/content.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { providerKind } from './ai/router.js';
+import { ReferralService } from './services/referrals.js';
+import { arabicDigits } from './util/arabic.js';
 
 declare module 'fastify' { interface FastifyRequest { sess: Session | null } }
 
@@ -73,6 +75,8 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
   int.content = content;
   int.network = new ManagedNetwork(int.network, content);
   const cases = new CasesService(ctx, journey, documents, staffName);
+  const referrals = new ReferralService(ctx, (id) => journey.load(id));
+  fleet.onFirstVehicle = (draftId) => referrals.sync({ draftId });
   const aiProbe = (kind: 'openai' | 'claude'): Probe => async () => {
     const ps = assist.router.providers.filter((p) => providerKind(p) === kind);
     if (!ps.length) return { state: 'not_configured', detail: 'لا يوجد مفتاح لهذا المزوّد' };
@@ -118,7 +122,7 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
 
   const COOKIE = 'mft_sid';
   /** مسارات لا يوقفها وضع الصيانة: الدخول والخروج، أدوات التجربة، والمحادثة (تجيب برسالة الصيانة) */
-  const CONTROL_EXEMPT = ['/api/pilot', '/api/logout', '/api/demo/', '/api/dev/', '/api/assist/', '/api/resume/'];
+  const CONTROL_EXEMPT = ['/api/pilot', '/api/logout', '/api/demo/', '/api/dev/', '/api/assist/', '/api/resume/', '/api/referral/visit'];
   app.decorateRequest('sess', null);
   app.addHook('onRequest', async (req) => {
     const raw = req.cookies[COOKIE];
@@ -198,7 +202,9 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
   // ---------------- رحلة التسجيل ----------------
   app.post('/api/drafts', async (req, reply) => {
     const s = ensureSession(req, reply); requireFlag(s);
-    return journey.view(journey.create(s.id));
+    const d = journey.create(s.id);
+    referrals.attribute(d.id, s.id);
+    return journey.view(d);
   });
   app.get('/api/drafts/current', async (req) => {
     if (!req.sess) return { draft: null };
@@ -447,12 +453,24 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
     const actions = mode === 'existing'
       ? [
         ...(account!.canWrite ? [{ id: 'add_vehicle', label: 'أضف مركبة' }, { id: 'add_driver', label: 'أضف سائقًا' }, { id: 'limits', label: 'عدّل حدود الوقود' }] : []),
-        { id: 'report', label: 'تقرير الآن' }, { id: 'schedule', label: 'جدول تقريرًا' }, { id: 'stations', label: 'محطات قريبة' }, { id: 'account', label: 'أسئلة الحساب' },
+        { id: 'report', label: 'تقرير الآن' }, { id: 'schedule', label: 'جدول تقريرًا' }, { id: 'stations', label: 'محطات قريبة' }, { id: 'account', label: 'أسئلة الحساب' }, ...(referrals.enabled ? [{ id: 'invite', label: `ادعُ شركة واكسب ${arabicDigits(cfg.referral.percent)}٪` }] : []),
       ]
       : mode === 'draft'
         ? [{ id: 'continue', label: `كمل: ${draft!.step}` }, { id: 'handoff', label: 'أكمل مع موظف' }]
         : [...(f.registration ? [{ id: 'register', label: 'ابدأ التسجيل' }] : []), { id: 'resume', label: 'عندي رقم طلب' }, { id: 'stations', label: 'المحطات والتغطية' }, { id: 'customers', label: 'عملاؤنا' }];
-    return { mode, maintenance: m.on ? { on: true, message: m.message } : { on: false }, features: f, user: u ? { name: u.name, role: u.role } : null, account, draft, actions, schedules };
+    const referral = u && referrals.enabled ? referrals.summary(u.accountId, u.id) : null;
+    return { mode, maintenance: m.on ? { on: true, message: m.message } : { on: false }, features: f, user: u ? { name: u.name, role: u.role } : null, account, draft, actions, schedules, referral };
+  });
+
+  // ---------------- ادعُ شركة واكسب ----------------
+  app.post('/api/referral/visit', async (req, reply) => {
+    const s = ensureSession(req, reply);
+    return referrals.visit(String(body(req).code ?? ''), s);
+  });
+  app.get('/api/referral', async (req) => {
+    const u = await requireUser(ctx, req.sess?.user_id);
+    if (!referrals.enabled) return { enabled: false };
+    return referrals.summary(u.accountId, u.id);
   });
 
   // ---------------- الواجهة ----------------
@@ -464,7 +482,7 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
     });
   }
 
-  return { app, ctx, core, verification, journey, fleet, sessions, assist, fleetOps, reports, messaging: demoMessaging, documents, staff, controls, health, incidents, board, cases, content };
+  return { app, ctx, core, verification, journey, fleet, sessions, assist, fleetOps, reports, messaging: demoMessaging, documents, staff, controls, health, incidents, board, cases, content, referrals };
 }
 
 const STEP_LABEL: Record<string, string> = { upload: 'رفع المستندات', processing: 'قراءة المستندات', review: 'مراجعة البيانات', verify_phone: 'التحقق من الجوال', verify_email: 'التحقق من البريد', submit: 'إرسال الطلب', submitting: 'فتح الحساب', first_vehicle: 'إضافة أول مركبة', pending_review: 'مراجعة سيارة آب', existing_account: 'حساب قائم', done: 'مكتمل' };

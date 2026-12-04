@@ -142,6 +142,24 @@ CREATE INDEX security_events_at ON security_events(at);
 `,
     down: `DROP TABLE security_events; DROP TABLE content_items; DROP TABLE case_assignments; DROP TABLE incidents; DROP TABLE controls; DROP TABLE admin_audit; DROP TABLE staff_users;`,
   },
+  {
+    id: 6,
+    up: `
+-- «ادعُ شركة واكسب»: رمز دعوة لكل حساب، الزيارات (بصمة الجلسة فقط)، نسبة الطلب للداعي، والمكافأة بعد اكتمال التسجيل
+ALTER TABLE sessions ADD COLUMN ref_code TEXT;
+ALTER TABLE sessions ADD COLUMN ref_at INTEGER;
+CREATE TABLE referral_codes (account_id TEXT PRIMARY KEY, code TEXT UNIQUE NOT NULL, created_by TEXT, created_at INTEGER NOT NULL);
+CREATE TABLE referral_visits (code TEXT NOT NULL, visitor_hash TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (code, visitor_hash));
+CREATE TABLE referral_attributions (draft_id TEXT PRIMARY KEY, code TEXT NOT NULL, referrer_account_id TEXT NOT NULL, status TEXT NOT NULL,
+  referred_account_id TEXT, created_at INTEGER NOT NULL, signed_up_at INTEGER, qualified_at INTEGER);
+CREATE INDEX referral_attr_referrer ON referral_attributions(referrer_account_id);
+CREATE TABLE referral_rewards (id TEXT PRIMARY KEY, referrer_account_id TEXT NOT NULL, draft_id TEXT UNIQUE NOT NULL, percent INTEGER NOT NULL,
+  status TEXT NOT NULL, created_at INTEGER NOT NULL, applied_at INTEGER, applied_invoice TEXT);
+CREATE INDEX referral_rewards_referrer ON referral_rewards(referrer_account_id, status);
+`,
+    down: `DROP TABLE referral_rewards; DROP TABLE referral_attributions; DROP TABLE referral_visits; DROP TABLE referral_codes;
+ALTER TABLE sessions DROP COLUMN ref_at; ALTER TABLE sessions DROP COLUMN ref_code;`,
+  },
 ];
 
 export function openDb(file: string): DB {

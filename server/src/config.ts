@@ -95,6 +95,13 @@ export function loadConfig(overrides: Partial<Record<string, string>> = {}) {
       otpFailAlertCount: num('ADMIN_OTP_FAIL_ALERT_COUNT', 5),
       aiCostAlertRatio: num('ADMIN_AI_COST_ALERT_RATIO', 0.8),
     },
+    /** «ادعُ شركة واكسب»: نسبة الخصم على شهر اشتراك لكل شركة تكمل تسجيلها وأول مركبة من رابط الدعوة */
+    referral: {
+      enabled: bool('REFERRAL_ENABLED', true),
+      percent: num('REFERRAL_PERCENT', 30),
+      /** مدة احتفاظ الجلسة برمز الدعوة بعد زيارة الرابط */
+      attributionDays: num('REFERRAL_ATTRIBUTION_DAYS', 30),
+    },
     reports: {
       enabled: bool('REPORTS_ENABLED', true),
       /** الرابط العام للبوابة في رسائل «عرض التقرير الكامل» */

@@ -14,6 +14,7 @@ export const routes: Routes = [
   { path: 'reports/:id', loadComponent: () => import('./pages/report.page').then((m) => m.ReportPage), title: 'تقرير الوقود | مفتاح' },
   { path: 'r/confirm/:token', loadComponent: () => import('./pages/recipient.page').then((m) => m.RecipientPage), data: { mode: 'confirm' }, title: 'تأكيد استلام التقارير | سيارة آب' },
   { path: 'r/stop/:token', loadComponent: () => import('./pages/recipient.page').then((m) => m.RecipientPage), data: { mode: 'stop' }, title: 'إيقاف استلام التقرير | سيارة آب' },
+  { path: 'i/:code', loadComponent: () => import('./referral/invite.page').then((m) => m.InvitePage), title: 'دعوة لسيارة آب | مفتاح' },
   { path: 'admin', loadComponent: () => import('./pages/admin.page').then((m) => m.AdminPage), title: 'بوابة الإدارة | مفتاح' },
   { path: 'dev/outbox', loadComponent: () => import('./pages/outbox.page').then((m) => m.OutboxPage), title: 'رسائل التقارير التجريبية | مفتاح' },
   { path: '**', redirectTo: 'register' },
