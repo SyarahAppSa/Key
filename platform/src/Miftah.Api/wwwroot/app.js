@@ -2,7 +2,7 @@ import { $, esc, ar, num, when, api, toast, busy, quiet, FUEL, PERIOD, opts } fr
 
 const S = { cfg: null, me: null, reg: null, poll: null };
 const app = $('#app');
-const steps = n => `<div class="steps" aria-label="المرحلة ${ar(n)} من ٤">${[1, 2, 3, 4].map(i => `<div class="${i <= n ? 'on' : ''}"></div>`).join('')}</div>`;
+const steps = n => `<div class="steps" aria-label="المرحلة ${ar(n)} من 4">${[1, 2, 3, 4].map(i => `<div class="${i <= n ? 'on' : ''}"></div>`).join('')}</div>`;
 
 async function boot() {
   S.cfg = await api('GET', '/api/config');
@@ -120,7 +120,7 @@ function uploader(label = 'أضف مستندًا') {
   return `<div class="row" style="margin-top:10px">
     <label class="btn primary" style="margin:0">${label}<input type="file" id="f" accept="application/pdf,image/*" multiple hidden></label>
     <label class="btn" style="margin:0">📷 صوّر بالكاميرا<input type="file" id="cam" accept="image/*" capture="environment" hidden></label></div>
-    <p class="muted">PDF أو صورة واضحة، حتى ١٠ ميجابايت. الملفات تُحفظ مشفّرة ولا تُعرض لأي جهة.</p>`;
+    <p class="muted">PDF أو صورة واضحة، حتى 10 ميجابايت. الملفات تُحفظ مشفّرة ولا تُعرض لأي جهة.</p>`;
 }
 function bindUploader() {
   const go = async input => {
@@ -207,7 +207,7 @@ function vehicleForm(v) {
   const needDriver = v.account?.requireDriver;
   return `<p>أضف أول مركبة وحدد نوع الوقود والحد المسموح. ${needDriver ? 'حسابك يتطلب سائقًا لكل مركبة.' : ''}</p>
   <form id="vf" class="form2">
-    <div><label for="pl">رقم اللوحة</label><input id="pl" name="plate" required placeholder="أ ب ج ١٢٣٤" autocomplete="off"></div>
+    <div><label for="pl">رقم اللوحة</label><input id="pl" name="plate" required placeholder="أ ب ج 1234" autocomplete="off"></div>
     <div><label for="fu">نوع الوقود</label><select id="fu" name="fuelType">${opts(FUEL, 'gasoline91')}</select></div>
     <div><label for="pe">الفترة</label><select id="pe" name="period">${opts(PERIOD, 'weekly')}</select></div>
     <div><label for="li">الحد باللتر</label><input id="li" name="liters" type="number" inputmode="decimal" min="1" max="10000" value="200" required></div>
@@ -226,7 +226,7 @@ function bindVehicle(v) {
 }
 const conds = r => r ? r.conditions.map(c => `<div class="cond"><span class="ic ${c.ok ? 'ok' : 'no'}" aria-hidden="true">${c.ok ? '✓' : '!'}</span><div>${esc(c.message)}</div>
   ${!c.ok && (c.code === 'NFC_TAG' || c.code === 'DRIVER') ? `<button class="small" data-fix="${c.code}">${c.code === 'NFC_TAG' ? 'اطلب الشريحة' : 'أضف السائق'}</button>` : ''}
-  ${!c.ok && c.code === 'BALANCE' && S.cfg.testEnvironment ? `<button class="small" id="topup">شحن تجريبي ١٠٠٠ ريال</button>` : ''}</div>`).join('') : '';
+  ${!c.ok && c.code === 'BALANCE' && S.cfg.testEnvironment ? `<button class="small" id="topup">شحن تجريبي 1000 ريال</button>` : ''}</div>`).join('') : '';
 function readinessView(v) {
   const miss = v.readiness?.conditions.filter(c => !c.ok) || [];
   return `${vehicleSummary(v)}<div class="note err"><b>غير جاهز للتعبئة بعد.</b> ${miss.length === 1 ? 'الشرط الناقص:' : 'الشروط الناقصة:'} ${miss.map(c => esc(c.message)).join('، ')}</div>
@@ -251,7 +251,7 @@ function doneView(v) {
   return `<div class="ready"><div style="font-size:15px">رقم حسابك في سيارة آب</div><div class="big" dir="ltr">${esc(v.account?.accountId)}</div><div class="big">جاهز للتعبئة ✓</div></div>
     ${vehicleSummary(v)}${conds(v.readiness)}
     ${t != null ? `<p class="muted">من أول رفع إلى حفظ أول مركبة بحدّها: <b>${num(t, 1)} ثانية</b></p>` : ''}
-    <div class="row">${S.cfg.testEnvironment ? `<button class="primary" id="tr">جرّب تعبئة تجريبية ٢٠ لتر</button>` : ''}<a class="btn" href="#/portal">إدارة الأسطول</a></div><div id="trr"></div>`;
+    <div class="row">${S.cfg.testEnvironment ? `<button class="primary" id="tr">جرّب تعبئة تجريبية 20 لتر</button>` : ''}<a class="btn" href="#/portal">إدارة الأسطول</a></div><div id="trr"></div>`;
 }
 
 // ---------------- بوابة العميل ----------------
@@ -336,7 +336,7 @@ async function reports(box, owner) {
 }
 async function tx(box) {
   const list = await api('GET', '/api/portal/transactions?days=30');
-  box.innerHTML = `<section class="card"><h3 style="margin-top:0">عمليات آخر ٣٠ يومًا</h3><div class="tablewrap"><table class="stack"><thead><tr><th>الوقت</th><th>اللوحة</th><th>الوقود</th><th>اللترات</th><th>المبلغ</th><th>الحالة</th></tr></thead><tbody>
+  box.innerHTML = `<section class="card"><h3 style="margin-top:0">عمليات آخر 30 يومًا</h3><div class="tablewrap"><table class="stack"><thead><tr><th>الوقت</th><th>اللوحة</th><th>الوقود</th><th>اللترات</th><th>المبلغ</th><th>الحالة</th></tr></thead><tbody>
     ${list.slice(0, 200).map(t => `<tr><td data-l="الوقت">${when(t.at)}</td><td data-l="اللوحة" dir="auto">${esc(t.plate)}</td><td data-l="الوقود">${esc(t.fuel)}</td><td data-l="اللترات">${num(t.liters, 2)}</td><td data-l="المبلغ">${num(t.amountSar, 2)}</td>
       <td data-l="الحالة">${t.status === 'approved' ? '<span class="pill ok">مقبولة</span>' : `<span class="pill err">مرفوضة</span><div class="muted">${esc(t.reason)}</div>`}</td></tr>`).join('')}</tbody></table></div></section>`;
 }

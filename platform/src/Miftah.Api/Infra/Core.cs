@@ -138,7 +138,7 @@ public class OtpService(MiftahDb db, Outbox outbox, IConfiguration cfg)
         var code = RandomNumberGenerator.GetInt32(100000, 999999).ToString();
         var o = new OtpChallenge { Id = Guid.NewGuid(), Purpose = purpose, Target = phone, RegistrationId = regId, CodeHash = Ids.Hmac(secret, code), ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(10), CreatedAt = DateTimeOffset.UtcNow };
         db.Otps.Add(o); await db.SaveChangesAsync(ct);
-        await outbox.EnqueueAsync("otp:" + o.Id, "sms", phone, $"رمز التحقق في مفتاح من سيارة آب: {code}. لا تشاركه مع أحد.", null, ct);
+        await outbox.EnqueueAsync("otp:" + o.Id, "sms", phone, $"رمز التحقق في منصة مفتاح: {code}. لا تشاركه مع أحد.", null, ct);
         return o.Id;
     }
     public async Task<OtpChallenge> VerifyAsync(Guid id, string purpose, string code, CancellationToken ct)

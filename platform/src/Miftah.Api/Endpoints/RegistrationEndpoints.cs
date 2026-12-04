@@ -34,7 +34,7 @@ public static class RegistrationEndpoints
             if (!ctx.Request.HasFormContentType) throw new AppError(400, "no_file", "أرفق ملفًا");
             var form = await ctx.Request.ReadFormAsync(ct);
             var file = form.Files.FirstOrDefault() ?? throw new AppError(400, "no_file", "أرفق ملفًا");
-            if (file.Length > app.Configuration.GetValue("Upload:MaxBytes", 10 * 1024 * 1024)) throw new AppError(413, "too_large", "حجم الملف أكبر من ١٠ ميجابايت");
+            if (file.Length > app.Configuration.GetValue("Upload:MaxBytes", 10 * 1024 * 1024)) throw new AppError(413, "too_large", "حجم الملف أكبر من 10 ميجابايت");
             using var ms = new MemoryStream(); await file.CopyToAsync(ms, ct);
             await s.UploadAsync(r, file.FileName, ms.ToArray(), ctx.Request.Query["replace"].FirstOrDefault(), ct);
             return RegistrationService.View(r);

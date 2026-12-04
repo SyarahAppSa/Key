@@ -31,7 +31,7 @@ public class ReportService(MiftahDb db, ISyarahClient syarah, Outbox outbox, Con
     {
         Fleet.FleetService.RequireWrite(u);
         if (!FreqLabel.ContainsKey(b.Frequency)) throw new AppError(422, "invalid_frequency", "اختر يومي أو أسبوعي أو شهري");
-        if (b.Hour is < 0 or > 23) throw new AppError(422, "invalid_hour", "الساعة بين ٠ و٢٣");
+        if (b.Hour is < 0 or > 23) throw new AppError(422, "invalid_hour", "الساعة بين 0 و23");
         var target = b.Channel switch
         {
             "email" => System.Text.RegularExpressions.Regex.IsMatch(b.Target ?? "", @"^[^@\s]+@[^@\s]+\.[^@\s]+$") ? b.Target!.ToLowerInvariant() : throw new AppError(422, "invalid_email", "البريد غير صحيح"),
@@ -69,7 +69,7 @@ public class ReportService(MiftahDb db, ISyarahClient syarah, Outbox outbox, Con
         };
     }
     static string Text(dynamic r, string label) =>
-        $"تقرير الوقود {label} من مفتاح — سيارة آب\nاللترات: {r.liters:0.##}\nالمبلغ: {r.sar:0.##} ريال\nعمليات التعبئة: {r.count}\nالعمليات المرفوضة: {r.declined}";
+        $"تقرير الوقود {label} من منصة مفتاح\nاللترات: {r.liters:0.##}\nالمبلغ: {r.sar:0.##} ريال\nعمليات التعبئة: {r.count}\nالعمليات المرفوضة: {r.declined}";
 
     /// <summary>تشغيل جدول لفترة محددة: مفتاح التسليم (الجدول + بداية الفترة) يمنع التكرار عند إعادة التشغيل أو تعدد النسخ</summary>
     public async Task<bool> RunAsync(ReportSchedule s, DateTimeOffset runAt, CancellationToken ct)

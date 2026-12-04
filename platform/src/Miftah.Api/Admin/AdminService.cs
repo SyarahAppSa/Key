@@ -172,7 +172,7 @@ public class AdminService(MiftahDb db, Controls controls, AuditLog audit, Health
     {
         var impact = await ImpactAsync(action, ct);
         if (!confirm) return new { needsConfirm = true, impact };
-        if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 5) throw new AppError(422, "reason_required", "اكتب سبب الأمر (٥ أحرف على الأقل)");
+        if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 5) throw new AppError(422, "reason_required", "اكتب سبب الأمر (5 أحرف على الأقل)");
         var key = action.StartsWith("feature.") ? action : action;
         if (action.StartsWith("feature.") && !Controls.Features.Contains(action[8..])) throw new AppError(422, "unknown_feature", "ميزة غير معروفة");
         if (action == "ai.preferred" && value is not ("openai" or "claude")) throw new AppError(422, "invalid", "المزود: openai أو claude");
@@ -225,7 +225,7 @@ public class AdminService(MiftahDb db, Controls controls, AuditLog audit, Health
             case "remind":
                 var phone = r.VerifiedPhone ?? r.Fields.GetValueOrDefault("phone")?.Value ?? throw new AppError(422, "no_phone", "لا يوجد جوال في الطلب");
                 var sent = await sp.GetRequiredService<Outbox>().EnqueueAsync($"remind:{r.Id:N}:{DateTimeOffset.UtcNow:yyyyMMdd}", "sms", phone,
-                    $"طلبك {r.Ref} في مفتاح عند خطوة «{RegistrationService.View(r).StepLabel}». كمّل من نفس الخطوة: {cfg["Miftah:PublicUrl"]}/#/register", null, ct);
+                    $"طلبك {r.Ref} في منصة مفتاح عند خطوة «{RegistrationService.View(r).StepLabel}». كمّل من نفس الخطوة: {cfg["Miftah:PublicUrl"]}/#/register", null, ct);
                 result = sent ? "sent" : "duplicate_today"; break;
             default: throw new AppError(422, "unknown_action", "إجراء غير معروف");
         }

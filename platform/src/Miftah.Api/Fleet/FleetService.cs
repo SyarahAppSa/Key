@@ -10,7 +10,7 @@ namespace Miftah.Api.Fleet;
 /// <summary>بوابة العميل: الأسطول والسائقون والحدود والاستيراد من Excel — كل البيانات من سيارة آب مباشرة</summary>
 public class FleetService(MiftahDb db, ISyarahClient syarah, AuditLog audit)
 {
-    public static readonly Dictionary<string, string> FuelLabel = new() { ["gasoline91"] = "بنزين ٩١", ["gasoline95"] = "بنزين ٩٥", ["diesel"] = "ديزل" };
+    public static readonly Dictionary<string, string> FuelLabel = new() { ["gasoline91"] = "بنزين 91", ["gasoline95"] = "بنزين 95", ["diesel"] = "ديزل" };
     public static readonly Dictionary<string, string> PeriodLabel = new() { ["daily"] = "يومي", ["weekly"] = "أسبوعي", ["monthly"] = "شهري" };
 
     public static void RequireWrite(PortalUser u) { if (u.Role == "viewer") throw new AppError(403, "forbidden", "صلاحيتك اطلاع فقط"); }
@@ -132,7 +132,7 @@ public class FleetService(MiftahDb db, ISyarahClient syarah, AuditLog audit)
                 var r = new ImportRow { Row = row.RowNumber(), Plate = Cell(cPlate), FuelType = MapFuel(Cell(cFuel)), Period = cPeriod == 0 ? null : MapPeriod(Cell(cPeriod)), DriverName = Cell(cDn), DriverPhone = Cell(cDp), Label = Cell(cLabel) };
                 if (r.Plate == "" && Cell(cFuel) == "") continue;
                 if (PlateKey(r.Plate) is null) r.Errors.Add("رقم اللوحة غير صالح");
-                if (r.FuelType is null) r.Errors.Add("نوع الوقود: ديزل أو بنزين ٩١ أو بنزين ٩٥");
+                if (r.FuelType is null) r.Errors.Add("نوع الوقود: ديزل أو بنزين 91 أو بنزين 95");
                 if (r.Period is null) r.Errors.Add("الفترة: يومي أو أسبوعي أو شهري");
                 if (!decimal.TryParse(Arabic.LatinDigits(Cell(cLit)), out var l) || l <= 0) r.Errors.Add("الحد باللتر رقم أكبر من صفر"); else r.Liters = l;
                 var max = r.Period switch { "daily" => 500, "weekly" => 2500, _ => 10000 };

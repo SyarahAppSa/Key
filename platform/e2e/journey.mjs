@@ -98,5 +98,5 @@ await p2.screenshot({ path: path.join(SHOTS, 'net-09-admin-board.png'), fullPage
 
 const summary = { base: BASE, account, askedOnly: asked, firstUploadToFirstVehicleMs: firstVehicleMs, serverMeasuredSeconds: serverSeconds, targetMs: 60000, pass: firstVehicleMs < 60000, refuel, steps: results };
 fs.writeFileSync(path.join(SHOTS, '..', 'e2e-result.json'), JSON.stringify(summary, null, 2));
-console.log(`\nمن أول رفع إلى أول مركبة بحدّها: ${(firstVehicleMs / 1000).toFixed(1)} ث (متصفح) · ${serverSeconds} ث (الخادم) — الهدف ٦٠ ث: ${summary.pass ? 'ناجح' : 'فاشل'}`);
+console.log(`\nمن أول رفع إلى أول مركبة بحدّها: ${(firstVehicleMs / 1000).toFixed(1)} ث (متصفح) · ${serverSeconds} ث (الخادم) — الهدف 60 ث: ${summary.pass ? 'ناجح' : 'فاشل'}`);
 await browser.close();

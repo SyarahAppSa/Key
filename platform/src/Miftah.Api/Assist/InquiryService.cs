@@ -101,9 +101,9 @@ public class InquiryService(MiftahDb db, ISyarahClient syarah, AiRouter ai, Cont
         var now = DateTimeOffset.UtcNow;
         if (q.Contains("اليوم")) return (new DateTimeOffset(now.Date, TimeSpan.Zero), "اليوم");
         if (q.Contains("الشهر")) return (new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero), "هذا الشهر");
-        return (now.AddDays(-7), "آخر ٧ أيام");
+        return (now.AddDays(-7), "آخر 7 أيام");
     }
-    static string N(decimal d) => Arabic.ArabicDigits(d.ToString("#,0.##"));
+    static string N(decimal d) => Arabic.Num(d.ToString("#,0.##"));
 
     async Task<Answer> ForCustomerAsync(string q, string raw, PortalUser u, CancellationToken ct)
     {
@@ -118,7 +118,7 @@ public class InquiryService(MiftahDb db, ISyarahClient syarah, AiRouter ai, Cont
             var tx = await syarah.TransactionsAsync(id, DateTimeOffset.UtcNow.AddDays(-7), DateTimeOffset.UtcNow.AddMinutes(1), ct);
             var declined = tx.Where(t => t.Status == "declined" && (v is null || t.VehicleId == v.Id)).OrderByDescending(t => t.At).FirstOrDefault();
             v ??= declined is not null ? vehicles.FirstOrDefault(x => x.Id == declined.VehicleId) : null;
-            if (v is null) return new("refuel_failure", "ما لقيت عمليات مرفوضة خلال آخر ٧ أيام. اكتب رقم اللوحة وأفحصها لك.", "system", null, sugg);
+            if (v is null) return new("refuel_failure", "ما لقيت عمليات مرفوضة خلال آخر 7 أيام. اكتب رقم اللوحة وأفحصها لك.", "system", null, sugg);
             var el = await syarah.EligibilityAsync(v.Id, ct);
             var bad = el.Conditions.Where(c => !c.Ok).Select(c => c.Message).ToList();
             var text = bad.Count > 0 ? $"المركبة {v.Plate} لا تقدر تعبّي الآن: {string.Join("، ", bad)}." : $"المركبة {v.Plate} جاهزة للتعبئة الآن.";
@@ -129,7 +129,7 @@ public class InquiryService(MiftahDb db, ISyarahClient syarah, AiRouter ai, Cont
         {
             var (from, label) = Period(q);
             var tx = (await syarah.TransactionsAsync(id, from, DateTimeOffset.UtcNow.AddMinutes(1), ct)).Where(t => t.Status == "approved").ToList();
-            return new("spend", $"{label}: {N(tx.Sum(t => t.Liters))} لتر بقيمة {N(tx.Sum(t => t.AmountSar))} ريال في {Arabic.ArabicDigits(tx.Count)} عملية تعبئة.", "system", null, ["جدول لي تقرير أسبوعي", "ليش مركبة ما عبّت؟"]);
+            return new("spend", $"{label}: {N(tx.Sum(t => t.Liters))} لتر بقيمة {N(tx.Sum(t => t.AmountSar))} ريال في {Arabic.Num(tx.Count)} عملية تعبئة.", "system", null, ["جدول لي تقرير أسبوعي", "ليش مركبة ما عبّت؟"]);
         }
         if (Regex.IsMatch(q, "(رصيد|محفظه|ائتمان)"))
         {
@@ -141,26 +141,26 @@ public class InquiryService(MiftahDb db, ISyarahClient syarah, AiRouter ai, Cont
             var vehicles = await syarah.ListVehiclesAsync(id, ct);
             var results = await Task.WhenAll(vehicles.Select(async v => (v, e: await syarah.EligibilityAsync(v.Id, ct))));
             var notReady = results.Where(x => !x.e.Eligible).ToList();
-            var text = $"{Arabic.ArabicDigits(results.Length - notReady.Count)} من {Arabic.ArabicDigits(results.Length)} مركبة جاهزة للتعبئة.";
+            var text = $"{Arabic.Num(results.Length - notReady.Count)} من {Arabic.Num(results.Length)} مركبة جاهزة للتعبئة.";
             if (notReady.Count > 0) text += " غير الجاهزة: " + string.Join("؛ ", notReady.Take(4).Select(x => $"{x.v.Plate} ({x.e.Conditions.First(c => !c.Ok).Message})"));
             return new("readiness", text, "system", null, sugg);
         }
         if (Regex.IsMatch(q, "(كم مركبه|عدد المركبات|كم سياره|كم سيارة|اسطول)"))
         {
             var v = await syarah.ListVehiclesAsync(id, ct);
-            return new("vehicles", $"عندك {Arabic.ArabicDigits(v.Count)} مركبة، المفعّل منها {Arabic.ArabicDigits(v.Count(x => x.Status == "active"))}، و{Arabic.ArabicDigits(v.Count(x => x.Policy is null))} بدون حد وقود.", "system", null, sugg);
+            return new("vehicles", $"عندك {Arabic.Num(v.Count)} مركبة، المفعّل منها {Arabic.Num(v.Count(x => x.Status == "active"))}، و{Arabic.Num(v.Count(x => x.Policy is null))} بدون حد وقود.", "system", null, sugg);
         }
         if (Regex.IsMatch(q, "(سائق|سواق|سايق)"))
         {
             var d = await syarah.ListDriversAsync(id, ct); var v = await syarah.ListVehiclesAsync(id, ct);
-            return new("drivers", $"عندك {Arabic.ArabicDigits(d.Count)} سائق، و{Arabic.ArabicDigits(v.Count(x => x.DriverId is null))} مركبة بدون سائق مربوط.", "system", null, sugg);
+            return new("drivers", $"عندك {Arabic.Num(d.Count)} سائق، و{Arabic.Num(v.Count(x => x.DriverId is null))} مركبة بدون سائق مربوط.", "system", null, sugg);
         }
         if (Regex.IsMatch(q, "(حد|المتبقي|باقي)"))
         {
             var pm = PlateRe.Match(Arabic.LatinDigits(raw));
             var vehicles = await syarah.ListVehiclesAsync(id, ct);
             var v = pm.Success ? vehicles.FirstOrDefault(x => Arabic.Fold(x.Plate).Replace(" ", "") == Arabic.Fold(pm.Groups[1].Value + pm.Groups[2].Value).Replace(" ", "")) : null;
-            if (v is null) return new("limit", "اكتب رقم اللوحة (مثل: كم باقي من حد أ ب ح ١٢٣٤؟) وأعطيك الحد والمتبقي.", "system", null, sugg);
+            if (v is null) return new("limit", "اكتب رقم اللوحة (مثل: كم باقي من حد أ ب ح 1234؟) وأعطيك الحد والمتبقي.", "system", null, sugg);
             var el = await syarah.EligibilityAsync(v.Id, ct);
             return new("limit", v.Policy is null ? $"المركبة {v.Plate} بدون حد وقود." : $"حد المركبة {v.Plate}: {FleetService.PeriodLabel[v.Policy.Period]} {N(v.Policy.Liters)} لتر، المتبقي {N(el.RemainingLiters ?? 0)} لتر.", "system", null, sugg);
         }

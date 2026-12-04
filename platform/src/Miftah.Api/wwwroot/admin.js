@@ -111,7 +111,7 @@ async function board() {
   </div>`;
   $('#hc').onclick = async e => { await busy(e.currentTarget, () => api('POST', '/api/admin/health/check')); board(); };
   app.querySelectorAll('[data-cmd]').forEach(x => x.onclick = async () => { if (await command(x.dataset.cmd, x.dataset.v)) board(); });
-  $('#mnt') && ($('#mnt').onclick = async () => { const msg = prompt('رسالة الصيانة التي تظهر للعملاء', 'صيانة قصيرة، نرجع خلال ١٠ دقائق. طلبك محفوظ.'); if (msg && await command('maintenance', msg)) board(); });
+  $('#mnt') && ($('#mnt').onclick = async () => { const msg = prompt('رسالة الصيانة التي تظهر للعملاء', 'صيانة قصيرة، نرجع خلال 10 دقائق. طلبك محفوظ.'); if (msg && await command('maintenance', msg)) board(); });
   timer = setInterval(() => { if (!dlg.open && (location.hash.startsWith('#/board') || !location.hash)) board().catch(() => {}); }, 15000);
 }
 

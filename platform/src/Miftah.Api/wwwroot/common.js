@@ -1,9 +1,9 @@
 // أدوات مشتركة للبوابتين: طلبات API مع رأس الحماية، تهريب النص، الأرقام العربية، والتنبيهات
 export const $ = (s, r = document) => r.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-export const ar = v => String(v ?? '').replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]);
+export const ar = v => String(v ?? ''); // أرقام العرض إنجليزية
 export const num = (v, d = 0) => ar(Number(v ?? 0).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: 0 }));
-export const when = t => t ? new Date(t).toLocaleString('ar-SA-u-nu-arab', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+export const when = t => t ? new Date(t).toLocaleString('ar-SA-u-nu-latn-ca-gregory', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
 export class ApiError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code; } }
 export async function api(method, url, body, opts = {}) {
   const init = { method, headers: { 'X-Miftah': '1', ...(opts.headers || {}) }, credentials: 'same-origin' };
@@ -24,6 +24,6 @@ export async function busy(btn, fn) {
   try { return await fn(); } catch (e) { toast(e.message, true); throw e; } finally { if (btn) btn.disabled = false; }
 }
 export const quiet = p => p.catch(() => {});
-export const FUEL = { gasoline91: 'بنزين ٩١', gasoline95: 'بنزين ٩٥', diesel: 'ديزل' };
+export const FUEL = { gasoline91: 'بنزين 91', gasoline95: 'بنزين 95', diesel: 'ديزل' };
 export const PERIOD = { daily: 'يومي', weekly: 'أسبوعي', monthly: 'شهري' };
 export const opts = (m, sel) => Object.entries(m).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${v}</option>`).join('');

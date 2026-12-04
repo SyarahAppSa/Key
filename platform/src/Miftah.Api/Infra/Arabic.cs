@@ -13,7 +13,8 @@ public static partial class Arabic
             sb.Append(c is >= '٠' and <= '٩' ? (char)('0' + (c - '٠')) : c is >= '۰' and <= '۹' ? (char)('0' + (c - '۰')) : c);
         return sb.ToString();
     }
-    public static string ArabicDigits(object v) => new(v.ToString()!.Select(c => char.IsAsciiDigit(c) ? (char)('٠' + (c - '0')) : c).ToArray());
+    /// <summary>أرقام العرض: إنجليزية (0-9) في كل المنصة</summary>
+    public static string Num(object v) => v.ToString()!;
 
     /// <summary>إزالة علامات الاتجاه والتطويل والتشكيل وتوحيد المسافات</summary>
     public static string Clean(string s)

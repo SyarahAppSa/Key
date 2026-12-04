@@ -58,7 +58,7 @@ public static class SessionEndpoints
         // «اسأل مفتاح» للزائر والعميل
         app.MapPost("/api/ask", async (AskBody b, HttpContext ctx, MiftahDb db, InquiryService s, RegistrationService reg, CancellationToken ct) =>
         {
-            if (string.IsNullOrWhiteSpace(b.Question) || b.Question.Length > 500) throw new AppError(422, "invalid", "اكتب سؤالك (حتى ٥٠٠ حرف)");
+            if (string.IsNullOrWhiteSpace(b.Question) || b.Question.Length > 500) throw new AppError(422, "invalid", "اكتب سؤالك (حتى 500 حرف)");
             var u = CustomerSession.UserId(ctx) is { } uid ? await db.PortalUsers.FindAsync([uid], ct) : null;
             var r = CustomerSession.Sid(ctx) is { } sid ? await reg.CurrentAsync(sid, ct) : null;
             return await s.AskAsync(b.Question, u, r, ct);
@@ -110,7 +110,7 @@ public static class PortalEndpoints
             var u = await SessionEndpoints.UserAsync(ctx, db);
             var form = await ctx.Request.ReadFormAsync(ct);
             var file = form.Files.FirstOrDefault() ?? throw new AppError(400, "no_file", "أرفق ملف Excel");
-            if (file.Length > 5 * 1024 * 1024) throw new AppError(413, "too_large", "الملف أكبر من ٥ ميجابايت");
+            if (file.Length > 5 * 1024 * 1024) throw new AppError(413, "too_large", "الملف أكبر من 5 ميجابايت");
             using var ms = new MemoryStream(); await file.CopyToAsync(ms, ct);
             return FleetService.BatchView(await f.PreviewAsync(u, ms.ToArray(), ct));
         }).DisableAntiforgery().RequireRateLimiting("upload");

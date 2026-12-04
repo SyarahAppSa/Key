@@ -61,7 +61,7 @@ public class RegistrationService(MiftahDb db, IDocumentStore store, DocumentRead
     {
         if (!await controls.FeatureAsync("uploads", ct)) throw new AppError(503, "feature_paused", "رفع المستندات متوقف مؤقتًا. طلبك محفوظ، وارجع ارفع من نفس الخطوة.");
         if (data.Length == 0) throw new AppError(400, "empty", "الملف فارغ");
-        if (data.Length > cfg.GetValue("Upload:MaxBytes", 10 * 1024 * 1024)) throw new AppError(413, "too_large", "حجم الملف أكبر من ١٠ ميجابايت");
+        if (data.Length > cfg.GetValue("Upload:MaxBytes", 10 * 1024 * 1024)) throw new AppError(413, "too_large", "حجم الملف أكبر من 10 ميجابايت");
         var mime = Sniff(data) ?? throw new AppError(415, "unsupported", "نقبل PDF أو JPG أو PNG فقط");
         if (r.Documents.Count(d => !d.Replaced) >= cfg.GetValue("Upload:MaxFiles", 8)) throw new AppError(422, "too_many", "وصلت للحد الأعلى من الملفات");
         var sha = Ids.Sha256(data);
@@ -162,10 +162,10 @@ public class RegistrationService(MiftahDb db, IDocumentStore store, DocumentRead
         var d = Arabic.LatinDigits(v).Replace(" ", "");
         switch (k)
         {
-            case "crNumber": if (!System.Text.RegularExpressions.Regex.IsMatch(d, @"^[1-7]\d{9}$")) return "رقم السجل ١٠ أرقام"; v = d; break;
-            case "vatNumber": if (!System.Text.RegularExpressions.Regex.IsMatch(d, @"^3\d{13}3$")) return "الرقم الضريبي ١٥ رقمًا يبدأ وينتهي بـ٣"; v = d; break;
-            case "addrShortCode": d = d.ToUpperInvariant(); if (!System.Text.RegularExpressions.Regex.IsMatch(d, @"^[A-Z]{4}\d{4}$")) return "العنوان المختصر ٤ أحرف و٤ أرقام مثل RAKA2929"; v = d; break;
-            case "addrPostalCode": if (!System.Text.RegularExpressions.Regex.IsMatch(d, @"^\d{5}$")) return "الرمز البريدي ٥ أرقام"; v = d; break;
+            case "crNumber": if (!System.Text.RegularExpressions.Regex.IsMatch(d, @"^[1-7]\d{9}$")) return "رقم السجل 10 أرقام"; v = d; break;
+            case "vatNumber": if (!System.Text.RegularExpressions.Regex.IsMatch(d, @"^3\d{13}3$")) return "الرقم الضريبي 15 رقمًا يبدأ وينتهي بـ3"; v = d; break;
+            case "addrShortCode": d = d.ToUpperInvariant(); if (!System.Text.RegularExpressions.Regex.IsMatch(d, @"^[A-Z]{4}\d{4}$")) return "العنوان المختصر 4 أحرف و4 أرقام مثل RAKA2929"; v = d; break;
+            case "addrPostalCode": if (!System.Text.RegularExpressions.Regex.IsMatch(d, @"^\d{5}$")) return "الرمز البريدي 5 أرقام"; v = d; break;
             case "phone": v = Ids.NormalizePhone(v) ?? ""; if (v == "") return "رقم جوال سعودي يبدأ بـ05"; break;
             case "email": if (!System.Text.RegularExpressions.Regex.IsMatch(v, @"^[^@\s]+@[^@\s]+\.[^@\s]+$")) return "البريد غير صحيح"; v = v.ToLowerInvariant(); break;
         }
