@@ -1,0 +1,74 @@
+# بيئة الاختبار كاملة: قاعدة بيانات + صندوق سيارة آب + مفتاح + Caddy (HTTPS) + نسخ احتياطي
+# التشغيل: cp .env.example .env && (عدّل الأسرار) && docker compose up -d --build
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: miftah
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      POSTGRES_DB: miftah
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U miftah -d miftah"]
+      interval: 5s
+      retries: 20
+
+  sandbox:
+    image: miftah/sandbox:test
+    build: { context: ., dockerfile: src/Syarah.Sandbox/Dockerfile }
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      ConnectionStrings__Sandbox: Host=db;Database=syarah_sandbox;Username=miftah;Password=${DB_PASSWORD}
+      Sandbox__ApiKey: ${SYARAH_API_KEY:?set SYARAH_API_KEY}
+
+  api:
+    image: miftah/api:test
+    build: { context: ., dockerfile: src/Miftah.Api/Dockerfile }
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy }, sandbox: { condition: service_started } }
+    environment:
+      ConnectionStrings__Miftah: Host=db;Database=miftah;Username=miftah;Password=${DB_PASSWORD}
+      Syarah__BaseUrl: ${SYARAH_BASE_URL:-http://sandbox:8080}
+      Syarah__ApiKey: ${SYARAH_API_KEY}
+      Miftah__Secret: ${MIFTAH_SECRET:?set MIFTAH_SECRET}
+      Storage__Key: ${STORAGE_KEY:?set STORAGE_KEY (base64 32 bytes)}
+      Miftah__TestEnvironment: ${TEST_ENVIRONMENT:-true}
+      Miftah__SecureCookies: "true"
+      Miftah__PublicUrl: https://${SITE_HOST:-localhost}
+      Ai__OpenAI__ApiKey: ${OPENAI_API_KEY:-}
+      Ai__Anthropic__ApiKey: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - docs:/data/docs
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [api]
+    ports: ["80:80", "443:443"]
+    environment:
+      SITE_HOST: ${SITE_HOST:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      PGHOST: db
+      PGUSER: miftah
+      PGPASSWORD: ${DB_PASSWORD}
+      BACKUP_EVERY_SECONDS: ${BACKUP_EVERY_SECONDS:-86400}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./ops:/ops:ro
+      - backups:/backups
+      - docs:/data/docs:ro
+    entrypoint: ["/bin/sh", "/ops/backup-loop.sh"]
+
+volumes: { pgdata: {}, docs: {}, caddy: {}, backups: {} }

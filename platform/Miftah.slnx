@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Miftah.Api/Miftah.Api.csproj" />
+    <Project Path="src/Syarah.Sandbox/Syarah.Sandbox.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Miftah.Tests/Miftah.Tests.csproj" />
+  </Folder>
+</Solution>

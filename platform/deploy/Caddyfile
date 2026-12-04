@@ -1,0 +1,13 @@
+# HTTPS تلقائي (Let's Encrypt للنطاق الحقيقي، وشهادة داخلية لـ localhost)
+{$SITE_HOST} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		Permissions-Policy "camera=(self), geolocation=()"
+	}
+	# الصندوق التجريبي لا يُكشف للإنترنت؛ مفتاح فقط
+	reverse_proxy api:8080
+}
