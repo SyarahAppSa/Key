@@ -1,35 +1,84 @@
-import { Component, computed, effect, inject, input, output, signal, OnDestroy } from '@angular/core';
+import { Component, computed, effect, inject, input, output, signal, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Api, ApiError, AR, type DraftView, type FieldView } from '../core/api';
+import { Api, ApiError, AR, type DraftView, type FieldView, type DocView } from '../core/api';
+import { NgTemplateOutlet } from '@angular/common';
+import { CameraCapture, type Uploader, type UploadOutcome } from '../capture/camera';
+import { SourceViewer } from './extras-cards';
+import { pendingStore, newKey } from '../capture/pending';
 
-const KIND: Record<string, string> = { cr: 'السجل التجاري', vat: 'شهادة الضريبة', address: 'العنوان الوطني', authorization: 'خطاب التفويض', unknown: 'غير معروف' };
-const DOC_STATUS: Record<string, [string, string]> = { read: ['تمت القراءة', 'ok'], needs_review: ['تحتاج مراجعة', 'warn'], rejected: ['مرفوض', 'err'], processing: ['جاري القراءة', 'violet'], uploaded: ['تم الرفع', 'violet'] };
+const KIND: Record<string, string> = { cr: 'السجل التجاري', vat: 'شهادة الضريبة', address: 'العنوان الوطني', authorization: 'خطاب التفويض', bundle: 'ملف مجمّع', unknown: 'غير معروف' };
+const FIELD_LABEL: Record<string, string> = { companyName: 'اسم المنشأة', crNumber: 'رقم السجل', vatNumber: 'الرقم الضريبي', addrShortCode: 'العنوان المختصر', addrBuildingNo: 'رقم المبنى', addrPostalCode: 'الرمز البريدي', addrCity: 'المدينة', addrDistrict: 'الحي', repName: 'اسم المفوض' };
+const DOC_STATUS: Record<string, [string, string]> = { split: ['تم الفرز', 'violet'], read: ['تمت القراءة', 'ok'], needs_review: ['تحتاج مراجعة', 'warn'], rejected: ['مرفوض', 'err'], processing: ['جاري القراءة', 'violet'], uploaded: ['تم الرفع', 'violet'] };
 
 /* ======================= رفع المستندات ======================= */
+const REQUIRED = ['cr', 'vat', 'address'];
+type Item = { key: string; name: string; state: 'uploading' | 'failed'; error?: string; blob: Blob; replaceId?: string; show: boolean };
+const joinAr = (xs: string[]) => (xs.length <= 1 ? xs.join('') : xs.slice(0, -1).join('، ') + ' و' + xs[xs.length - 1]);
+
 @Component({
   selector: 'mft-upload',
+  imports: [CameraCapture],
   template: `
     <div class="card stack" aria-labelledby="up-h">
       <h3 id="up-h">ارفع سجل شركتك والعنوان الوطني</h3>
-      <p class="muted small">السجل التجاري، شهادة التسجيل الضريبي، والعنوان الوطني. PDF أو JPG أو PNG حتى {{ maxMb() }} ميجابايت للملف. دفعة واحدة أو كل ملف على حدة.</p>
-      <label class="drop" [class.over]="over()" (dragover)="$event.preventDefault(); over.set(true)" (dragleave)="over.set(false)" (drop)="drop($event)">
-        <input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" (change)="pick($event)" data-testid="doc-input" />
-        <span><b>اختر الملفات</b> أو اسحبها هنا</span>
-      </label>
-      <ul class="docs" aria-live="polite">
-        @for (u of uploading(); track u.id) {
-          <li class="doc"><span class="spinner" aria-hidden="true"></span><span class="name">{{ u.name }}</span><span class="spacer"></span><span class="chip violet">جاري القراءة…</span></li>
+      <p class="muted small">السجل التجاري، شهادة الضريبة، والعنوان الوطني. PDF أو صور حتى {{ maxMb() }} ميجابايت، وتقدر تختار كل الملفات مرة وحدة. لو كانت كلها في ملف واحد نفرزها لك.</p>
+      @if (camMsg()) { <p class="note warn small" role="alert" data-testid="camera-fallback">{{ camMsg() }}</p> }
+      <div class="start" data-help="upload-start" (dragover)="$event.preventDefault(); over.set(true)" (dragleave)="over.set(false)" (drop)="drop($event)" [class.over]="over()">
+        <label class="btn big" [class.secondary]="false">
+          <input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" (change)="pick($event)" data-testid="doc-input" class="sr-only" />
+          رفع PDF
+        </label>
+        @if (!camFailed()) { <button type="button" class="btn big secondary" (click)="cam.set(true); camMsg.set('')" [disabled]="cam()" data-testid="open-camera">تصوير بالكاميرا</button> }
+      </div>
+      @if (desktop) { <button type="button" class="btn ghost small" (click)="phone.emit()" data-testid="phone-link-open">صوّرها بجوالك وكمّل على الكمبيوتر</button> }
+      @if (statusLine()) { <p class="note ok small" aria-live="polite" data-testid="upload-status">{{ statusLine() }}</p> }
+      @if (cam()) { <mft-camera [uploader]="camUpload" [status]="statusLine()" (closed)="closeCam()" (unavailable)="camUnavailable($event)" /> }
+      <ul class="docs" aria-live="polite" data-help="upload-list">
+        @for (u of items(); track u.key) {
+          @if (u.show || u.state === 'failed') {
+            <li class="doc" [attr.data-testid]="'pending-' + u.state">
+              @if (u.state === 'uploading') { <span class="spinner" aria-hidden="true"></span> }
+              <span class="name">{{ u.name }}</span><span class="spacer"></span>
+              @if (u.state === 'uploading') { <span class="chip violet">نرفعه ونقرأه…</span> }
+              @else {
+                <span class="chip err">{{ u.error || 'ما اكتمل رفعه' }}</span>
+                <button class="btn secondary small" (click)="retry(u)">أعد المحاولة</button>
+                <button class="btn ghost small" (click)="forget(u)">حذف</button>
+              }
+            </li>
+          }
         }
-        @for (d of docs(); track d.id) {
-          <li class="doc stack">
+        @for (d of top(); track d.id) {
+          <li class="doc stack" [attr.data-kind]="d.kind">
             <div class="row">
               <span class="name">{{ d.name }}</span>
-              @if (d.kind !== 'unknown') { <span class="chip">{{ kind[d.kind] }}</span> }
+              @if (d.kind === 'bundle') { <span class="chip violet">فيه {{ ar(children(d.id).length) }} مستندات</span> }
+              @else if (d.kind !== 'unknown') { <span class="chip">{{ kind[d.kind] }}</span> }
               <span class="spacer"></span>
-              <span class="chip {{ st(d.status)[1] }}">{{ st(d.status)[0] }}</span>
+              @if (d.kind !== 'bundle') { <span class="chip {{ st(d.status)[1] }}">{{ st(d.status)[0] }}</span> }
             </div>
             @if (d.error) { <p class="note {{ d.status === 'rejected' ? 'err' : 'warn' }} small">{{ d.error }}</p> }
             @if (d.flags.includes('untrusted_instructions_ignored')) { <p class="note info small">وجدنا في المستند نصًا يشبه التعليمات، وتجاهلناه. نقرأ الحقول فقط.</p> }
+            @if (d.kind === 'bundle') {
+              <ul class="docs parts" [attr.aria-label]="'المستندات داخل ' + d.name">
+                @for (c of children(d.id); track c.id) {
+                  <li class="doc stack part" [attr.data-kind]="c.kind" data-testid="bundle-part">
+                    <div class="row">
+                      <span class="chip">{{ kind[c.kind] }}</span>
+                      <span class="small muted">{{ pagesText(c) }}</span>
+                      <span class="spacer"></span>
+                      <span class="chip {{ st(c.status)[1] }}">{{ st(c.status)[0] }}</span>
+                    </div>
+                    @if (c.fieldsRead.length) { <p class="small muted">{{ fieldsText(c.fieldsRead) }}</p> }
+                    @if (c.error) { <p class="note warn small">{{ c.error }}</p> }
+                    <div class="row">
+                      <label class="btn ghost small">استبدال<input type="file" class="sr-only" accept=".pdf,.jpg,.jpeg,.png" (change)="replace(c.id, $event)" /></label>
+                      <button class="btn ghost small" (click)="remove(c.id)">حذف</button>
+                    </div>
+                  </li>
+                }
+              </ul>
+            }
             <div class="row">
               <label class="btn ghost small">استبدال<input type="file" class="sr-only" accept=".pdf,.jpg,.jpeg,.png" (change)="replace(d.id, $event)" /></label>
               <button class="btn ghost small" (click)="remove(d.id)">حذف</button>
@@ -37,49 +86,117 @@ const DOC_STATUS: Record<string, [string, string]> = { read: ['تمت القرا
           </li>
         }
       </ul>
+      @if (missing().length && docs().length) {
+        <div class="miss stack">
+          @for (k of missing(); track k) {
+            <div class="row"><span>باقي {{ kind[k] }}</span><span class="spacer"></span>
+              <button class="btn ghost small" (click)="askHolder.emit(k)" [attr.data-testid]="'ask-' + k">الورقة عند غيرك؟ اطلبها من صاحبها</button></div>
+          }
+        </div>
+      }
       @if (error()) { <p class="note err">{{ error() }}</p> }
     </div>
   `,
   styles: `
-    .drop { border: 2px dashed color-mix(in srgb, var(--brand) 40%, var(--line)); border-radius: 14px; padding: 22px; text-align: center; cursor: pointer; background: var(--bg); display: block; }
-    .drop.over { background: var(--brand-soft); }
-    .drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    .start { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; border-radius: 14px; }
+    .start.over { outline: 2px dashed var(--brand); outline-offset: 4px; }
+    .btn.big { min-height: 64px; font-size: 1.05rem; border-radius: 16px; cursor: pointer; }
     .docs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-    .doc { border: 1px solid var(--bg-2); border-radius: 12px; padding: 10px; display: flex; gap: 8px; align-items: center; }
-    .doc.stack { align-items: stretch; gap: 4px; }
+    .doc { border: 1px solid var(--bg-2); border-radius: 12px; padding: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .doc.stack { align-items: stretch; gap: 4px; flex-wrap: nowrap; }
+    .parts { margin-top: 6px; padding-inline-start: 10px; border-inline-start: 3px solid var(--brand-soft); }
     .name { font-weight: 500; overflow-wrap: anywhere; }
+    .miss { gap: 4px; border-top: 1px solid var(--bg-2); padding-top: 8px; }
   `,
 })
-export class UploadCard {
+export class UploadCard implements OnInit, OnDestroy {
   api = inject(Api);
   draft = input.required<DraftView>();
   updated = output<DraftView>();
   said = output<string>();
+  askHolder = output<string>();
+  phone = output<void>();
   over = signal(false);
   error = signal('');
-  uploading = signal<{ id: number; name: string }[]>([]);
+  items = signal<Item[]>([]);
+  cam = signal(false);
+  camFailed = signal(false);
+  camMsg = signal('');
   kind = KIND;
+  ar = AR;
+  desktop = typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches && window.innerWidth >= 900;
   docs = computed(() => this.draft().documents.filter((d) => !d.replaced));
+  top = computed(() => this.docs().filter((d) => !d.parentId));
+  children = (id: string) => this.docs().filter((d) => d.parentId === id);
   maxMb = computed(() => Math.round((this.api.config()?.upload?.maxBytes ?? 10485760) / 1048576));
+  /** المستندات المقروءة والناقصة (الأجزاء داخل الملف المجمّع تُحسب كل واحد وحده) */
+  readKinds = computed(() => new Set(this.docs().filter((d) => d.status === 'read' || d.status === 'needs_review').map((d) => d.kind)));
+  missing = computed(() => REQUIRED.filter((k) => !this.readKinds().has(k)));
+  statusLine = computed(() => {
+    const read = REQUIRED.filter((k) => this.readKinds().has(k)).map((k) => KIND[k]);
+    const busy = this.items().filter((i) => i.state === 'uploading').length;
+    if (!read.length && !busy) return '';
+    const left = this.missing().map((k) => KIND[k]);
+    let s = read.length ? `تمت قراءة ${joinAr(read)}.` : '';
+    if (busy) s += ` نقرأ ${busy === 1 ? 'ملفًا' : AR(busy) + ' ملفات'} الآن…`;
+    else s += left.length ? ` باقي ${joinAr(left)}.` : ' وصلت كل الأوراق المطلوبة.';
+    return s.trim();
+  });
   st = (s: string) => DOC_STATUS[s] ?? [s, ''];
-  private seq = 0;
+  pagesText(c: DocView) { return c.pageFrom ? (c.pageFrom === c.pageTo ? `صفحة ${AR(c.pageFrom)}` : `الصفحات ${AR(c.pageFrom)}–${AR(c.pageTo!)}`) : ''; }
+  fieldsText(keys: string[]) { return 'قرأنا: ' + keys.filter((k) => FIELD_LABEL[k]).map((k) => FIELD_LABEL[k]).slice(0, 4).join('، '); }
+  private onlineHandler = () => this.items().filter((i) => i.state === 'failed').forEach((i) => this.retry(i));
+  private loadedFor = '';
+
+  ngOnInit() { window.addEventListener('online', this.onlineHandler); this.syncPending(); }
+  ngOnDestroy() { window.removeEventListener('online', this.onlineHandler); }
+  /** ملفات بقيت على الجهاز من زيارة سابقة أو انقطاع: تظهر وتُعاد كل واحدة وحدها */
+  async syncPending() {
+    const id = this.draft().id;
+    const stored = await pendingStore.list(id);
+    const known = new Set(this.items().map((i) => i.key));
+    const add = stored.filter((p) => !known.has(p.id)).map((p): Item => ({ key: p.id, name: p.name, state: 'failed', error: 'ما اكتمل رفعه', blob: p.blob, replaceId: p.replaceId, show: true }));
+    if (add.length) { this.items.update((l) => [...l, ...add]); if (this.loadedFor !== id) this.said.emit(`فيه ${add.length === 1 ? 'ملف' : AR(add.length) + ' ملفات'} ما اكتمل رفعها من آخر مرة. اضغط «أعد المحاولة» عند كل واحد.`); }
+    this.loadedFor = id;
+  }
   pick(e: Event) { const i = e.target as HTMLInputElement; this.send([...(i.files ?? [])]); i.value = ''; }
   drop(e: DragEvent) { e.preventDefault(); this.over.set(false); this.send([...(e.dataTransfer?.files ?? [])]); }
   async send(files: File[], replaceId?: string) {
     this.error.set('');
-    await Promise.all(files.map(async (f) => {
-      const id = ++this.seq;
-      this.uploading.update((u) => [...u, { id, name: f.name }]);
-      try {
-        const r = await this.api.upload(`/api/drafts/${this.draft().id}/documents${replaceId ? '?replace=' + replaceId : ''}`, f);
-        this.updated.emit(r.draft);
-        const d = r.document;
-        if (d.status === 'read') this.said.emit(`قرأت ${KIND[d.kind] ?? 'المستند'}.`);
+    await Promise.all(files.map((f) => this.run(newKey(), f.name, f, replaceId, true).catch(() => null)));
+  }
+  camUpload: Uploader = async (file, replaceId) => (await this.run(newKey(), file.name, file, replaceId, false)) as UploadOutcome;
+  retry(u: Item) { this.run(u.key, u.name, u.blob, u.replaceId, true).catch(() => null); }
+  async forget(u: Item) { await pendingStore.remove(u.key); this.items.update((l) => l.filter((x) => x.key !== u.key)); }
+  closeCam() { this.cam.set(false); this.syncPending(); }
+  camUnavailable(m: string) { this.cam.set(false); this.camFailed.set(true); this.camMsg.set(m); }
+
+  /** رفع ملف واحد: يُحفظ على الجهاز حتى يؤكد الخادم الاستلام، والقراءة تبدأ فور اكتمال الرفع */
+  private async run(key: string, name: string, blob: Blob, replaceId: string | undefined, show: boolean) {
+    const draftId = this.draft().id;
+    await pendingStore.put({ id: key, draftId, name, type: blob.type, blob, replaceId, createdAt: Date.now() });
+    this.items.update((l) => [...l.filter((x) => x.key !== key), { key, name, state: 'uploading', blob, replaceId, show }]);
+    try {
+      const file = blob instanceof File ? blob : new File([blob], name, { type: blob.type });
+      const r = await this.api.upload(`/api/drafts/${draftId}/documents${replaceId ? '?replace=' + replaceId : ''}`, file);
+      await pendingStore.remove(key);
+      this.items.update((l) => l.filter((x) => x.key !== key));
+      this.updated.emit(r.draft);
+      const d = r.document;
+      if (show) {
+        if (d.status === 'split') this.said.emit(`لقيت في ${d.name}: ${joinAr(d.parts.map((p: any) => KIND[p.kind]))}، وقرأت كل واحد لحاله.`);
+        else if (d.status === 'read') this.said.emit(`قرأت ${KIND[d.kind] ?? 'المستند'}.`);
         else if (d.status === 'needs_review') this.said.emit(`${d.name}: ${d.error}`);
         else this.said.emit(`لم أقبل ${d.name}: ${d.error}`);
-      } catch (e) { this.error.set((e as ApiError).message); }
-      finally { this.uploading.update((u) => u.filter((x) => x.id !== id)); }
-    }));
+      }
+      return { ...d, kindLabel: KIND[d.kind] };
+    } catch (e) {
+      const er = e as ApiError;
+      const retryable = !(er instanceof ApiError) || er.status >= 500 || er.status === 429 || er.status === 408;
+      if (!retryable) { await pendingStore.remove(key); this.items.update((l) => l.filter((x) => x.key !== key)); this.error.set(er.message); }
+      else this.items.update((l) => l.map((x) => (x.key === key ? { ...x, state: 'failed', error: er instanceof ApiError ? er.message : 'انقطع الاتصال' } : x)));
+      throw new Error(er instanceof ApiError ? er.message : 'انقطع الاتصال');
+    }
   }
   replace(id: string, e: Event) { const i = e.target as HTMLInputElement; if (i.files?.[0]) this.send([i.files[0]], id); i.value = ''; }
   async remove(id: string) { try { this.updated.emit(await this.api.del(`/api/drafts/${this.draft().id}/documents/${id}`)); } catch (e) { this.error.set((e as ApiError).message); } }
@@ -98,40 +215,68 @@ const STATUS: Record<string, [string, string]> = { ok: ['', ''], needs_review: [
 
 @Component({
   selector: 'mft-review',
-  imports: [FormsModule],
+  imports: [FormsModule, NgTemplateOutlet, SourceViewer],
   template: `
     <div class="card stack" aria-labelledby="rv-h">
       <h3 id="rv-h">راجع بيانات المنشأة</h3>
       @if (summary()) { <p class="muted small">{{ summary() }}</p> }
-      @for (g of groups; track g.title) {
-        <fieldset class="grp">
-          <legend>{{ g.title }}</legend>
+      @if (needs().length) {
+        <fieldset class="grp need" data-testid="review-needs">
+          <legend>باقي منك {{ needs().length === 1 ? 'حقل واحد' : ar(needs().length) + ' حقول' }}</legend>
           <div class="grid2">
-            @for (k of g.keys; track k) {
-              @let f = draft().fields[k];
-              <div class="fld">
-                <label class="field" [attr.for]="'f-' + k">
-                  <span class="lbl row">{{ f.label }}
-                    @if (f.status !== 'ok') { <span class="chip {{ status[f.status][1] }}">{{ status[f.status][0] }}</span> }
-                    @else if (f.source) { <span class="chip {{ f.source === 'verified' ? 'ok' : '' }}">{{ src[f.source] }}{{ f.docName && f.source === 'document' ? ' · ' + shortDoc(f) : '' }}</span> }
-                  </span>
-                </label>
-                <input [id]="'f-' + k" [name]="k" [class.ltr]="ltr.includes(k)" [ngModel]="local()[k] ?? f.value ?? ''" (ngModelChange)="edit(k, $event)" (blur)="save(k)" (keydown.enter)="save(k)"
-                  [attr.aria-invalid]="f.status === 'invalid' || f.status === 'conflict'" [attr.inputmode]="k === 'phone' ? 'tel' : k === 'email' ? 'email' : null" [attr.autocomplete]="k === 'phone' ? 'tel' : k === 'email' ? 'email' : 'off'"
-                  [attr.aria-describedby]="f.note ? 'n-' + k : null" [attr.data-testid]="'f-' + k" />
-                @if (f.note) { <span class="small muted" [id]="'n-' + k">{{ f.note }}</span> }
-                @if (f.status === 'conflict') {
-                  <div class="row">
-                    @for (c of f.candidates; track $index) {
-                      <button type="button" class="choice small" (click)="choose(k, c.value)">{{ c.value }} <span class="muted">(<span class="fname">{{ c.docName }}</span>)</span></button>
-                    }
-                  </div>
-                }
-              </div>
-            }
+            @for (k of needs(); track k) { <ng-container *ngTemplateOutlet="fieldInput; context: { $implicit: k }" /> }
           </div>
         </fieldset>
       }
+      @for (g of groups; track g.title) {
+        @if (okIn(g.keys).length) {
+          <fieldset class="grp">
+            <legend>{{ g.title }}</legend>
+            <dl class="okl">
+              @for (k of okIn(g.keys); track k) {
+                @let f = draft().fields[k];
+                @if (editingKeys().includes(k)) { <div class="okrow edit"><ng-container *ngTemplateOutlet="fieldInput; context: { $implicit: k }" /></div> }
+                @else {
+                  <div class="okrow" [attr.data-field]="k">
+                    <dt>{{ f.label }}</dt>
+                    <dd><span [class.num]="ltr.includes(k)">{{ f.value || '—' }}</span>
+                      @if (f.source) { <span class="chip {{ f.source === 'verified' ? 'ok' : '' }}">{{ src[f.source] }}{{ f.docName && f.source === 'document' ? ' · ' + shortDoc(f) : '' }}</span> }
+                    </dd>
+                    <span class="acts">
+                      @if (f.source === 'document' || f.source === 'verified') { <button type="button" class="btn ghost small" (click)="srcKey.set(k)" [attr.data-testid]="'src-' + k">من وين؟</button> }
+                      <button type="button" class="btn ghost small" (click)="startEdit(k)" [attr.aria-label]="'تعديل ' + f.label">تعديل</button>
+                    </span>
+                  </div>
+                }
+              }
+            </dl>
+          </fieldset>
+        }
+      }
+      <ng-template #fieldInput let-k>
+        @let f = draft().fields[k];
+        <div class="fld" [attr.data-field]="k">
+          <label class="field" [attr.for]="'f-' + k">
+            <span class="lbl row">{{ f.label }}
+              @if (f.status !== 'ok') { <span class="chip {{ status[f.status][1] }}">{{ status[f.status][0] }}</span> }
+              @else if (f.source) { <span class="chip {{ f.source === 'verified' ? 'ok' : '' }}">{{ src[f.source] }}</span> }
+            </span>
+          </label>
+          <input [id]="'f-' + k" [name]="k" [class.ltr]="ltr.includes(k)" [ngModel]="local()[k] ?? f.value ?? ''" (ngModelChange)="edit(k, $event)" (blur)="save(k)" (keydown.enter)="save(k)"
+            [attr.aria-invalid]="f.status === 'invalid' || f.status === 'conflict'" [attr.inputmode]="k === 'phone' ? 'tel' : k === 'email' ? 'email' : null" [attr.autocomplete]="k === 'phone' ? 'tel' : k === 'email' ? 'email' : 'off'"
+            [attr.aria-describedby]="f.note ? 'n-' + k : null" [attr.data-testid]="'f-' + k" />
+          @if (f.note) { <span class="small muted" [id]="'n-' + k">{{ f.note }}</span> }
+          @if (f.status === 'needs_review' && (f.source === 'document')) { <button type="button" class="btn ghost small" (click)="srcKey.set(k)" [attr.data-testid]="'src-' + k">ورّني من وين جبتها</button> }
+          @if (f.status === 'conflict') {
+            <div class="row">
+              @for (c of f.candidates; track $index) {
+                <button type="button" class="choice small" (click)="choose(k, c.value)">{{ c.value }} <span class="muted">(<span class="fname">{{ c.docName }}</span>)</span></button>
+              }
+            </div>
+          }
+        </div>
+      </ng-template>
+      @if (srcKey(); as sk) { <mft-source [draft]="draft()" [field]="sk" (updated)="updated.emit($event)" (closed)="srcKey.set(null)" /> }
       <div class="auth stack">
         <b>إثبات التفويض</b>
         @if (draft().authorization.satisfied) {
@@ -154,6 +299,12 @@ const STATUS: Record<string, [string, string]> = { ok: ['', ''], needs_review: [
     .fld { display: flex; flex-direction: column; gap: 4px; }
     .auth { border-top: 1px solid var(--bg-2); padding-top: 12px; }
     .choice.small { font-size: 0.85rem; min-height: 34px; padding: 4px 10px; }
+    .grp { min-width: 0; }
+    .need { background: var(--warn-soft); border-radius: 12px; padding: 10px; } .need legend { color: var(--warn); padding: 0; }
+    .okl { margin: 0; display: flex; flex-direction: column; gap: 2px; }
+    .okrow { display: grid; grid-template-columns: minmax(90px, 30%) 1fr auto; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--bg-2); }
+    .okrow dt { color: var(--muted); font-size: .85rem; } .okrow dd { margin: 0; min-width: 0; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
+    .okrow.edit { display: block; } .acts { display: flex; gap: 0; } .acts .btn { padding-inline: 6px; min-height: 36px; }
   `,
 })
 export class ReviewCard {
@@ -161,8 +312,15 @@ export class ReviewCard {
   draft = input.required<DraftView>();
   updated = output<DraftView>();
   confirmed = output<{ challengeId: string; expiresIn: number; resendAfter: number; sentTo: string }>();
-  groups = GROUPS; ltr = LTR; src = SRC; status = STATUS;
+  groups = GROUPS; ltr = LTR; src = SRC; status = STATUS; ar = AR;
   local = signal<Record<string, string>>({});
+  srcKey = signal<string | null>(null);
+  editingKeys = signal<string[]>([]);
+  private order = GROUPS.flatMap((g) => g.keys);
+  /** الحقول اللي تحتاج العميل فقط (ناقص، غير واضح، متعارض، غير صحيح) */
+  needs = computed(() => this.order.filter((k) => this.draft().fields[k].status !== 'ok'));
+  okIn = (keys: string[]) => keys.filter((k) => this.draft().fields[k].status === 'ok');
+  startEdit(k: string) { this.editingKeys.update((l) => [...l, k]); setTimeout(() => (document.getElementById('f-' + k) as HTMLInputElement | null)?.focus()); }
   busy = signal(false);
   error = signal('');
   ready = computed(() => !this.draft().blocking.length && this.draft().authorization.satisfied && !Object.keys(this.local()).length);
@@ -170,7 +328,7 @@ export class ReviewCard {
   summary = computed(() => {
     const f = this.draft().fields;
     const read = Object.values(f).filter((x) => x.source === 'document' || x.source === 'verified').length;
-    return read ? `قرأت ${AR(read)} حقلًا من مستنداتك. كل قيمة تظهر مع مصدرها، وتقدر تعدّلها.` : '';
+    return read ? `قرأت ${AR(read)} حقلًا من مستنداتك. نطلب منك الناقص بس، واضغط «من وين؟» عند أي قيمة لتشوف مكانها في المستند.` : '';
   });
   confirmLabel = computed(() => {
     const p = this.draft().fields['phone'].value;
@@ -181,8 +339,8 @@ export class ReviewCard {
   async save(k: string) {
     const v = this.local()[k];
     if (v === undefined) return;
-    if (v === (this.draft().fields[k].value ?? '')) { this.drop(k); return; }
-    await this.patch({ [k]: v }); this.drop(k);
+    if (v === (this.draft().fields[k].value ?? '')) { this.drop(k); this.editingKeys.update((l) => l.filter((x) => x !== k)); return; }
+    await this.patch({ [k]: v }); this.drop(k); this.editingKeys.update((l) => l.filter((x) => x !== k));
   }
   choose(k: string, v: string) { this.patch({ [k]: v }); }
   private drop(k: string) { this.local.update((l) => { const c = { ...l }; delete c[k]; return c; }); }

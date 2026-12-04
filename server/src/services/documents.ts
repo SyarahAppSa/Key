@@ -6,12 +6,14 @@ import { newId, sha256 } from '../util/ids.js';
 import { j } from '../db.js';
 import { sniff, extensionMatches, safeDisplayName } from '../extraction/files.js';
 import { readPdf } from '../extraction/pdf.js';
-import { extractFields, type Line } from '../extraction/rules.js';
+import { extractFields, type Line, type ExtractionResult } from '../extraction/rules.js';
+import { splitByPages } from '../extraction/split.js';
 import { AppError, type Ctx } from './context.js';
 import type { DraftRow, JourneyService } from './journey.js';
 import { track } from './metrics.js';
 
-const KIND_LABEL: Record<string, string> = { cr: 'السجل التجاري', vat: 'شهادة التسجيل الضريبي', address: 'العنوان الوطني', authorization: 'خطاب التفويض', unknown: 'مستند غير معروف' };
+export const KIND_LABEL: Record<string, string> = { cr: 'السجل التجاري', vat: 'شهادة التسجيل الضريبي', address: 'العنوان الوطني', authorization: 'خطاب التفويض', bundle: 'ملف فيه أكثر من مستند', unknown: 'مستند غير معروف' };
+const AR_NUM = (n: number) => String(n).replace(/[0-9]/g, (x) => '٠١٢٣٤٥٦٧٨٩'[+x]);
 
 function rasterizePdf(buf: Buffer, pages: number): Promise<Buffer[] | null> {
   return new Promise(async (resolve) => {
@@ -34,7 +36,8 @@ export class DocumentService {
   async upload(d: DraftRow, file: { filename: string; buffer: Buffer; truncated: boolean }, replaceId?: string) {
     const { cfg, db } = this.ctx;
     if (d.account) throw new AppError(409, 'locked', 'تم إرسال الطلب، لا يمكن إضافة مستندات له');
-    const activeCount = (db.prepare('SELECT COUNT(*) c FROM documents WHERE draft_id=? AND replaced_by IS NULL').get(d.id) as any).c;
+    // الحد بعدد الملفات المرفوعة، لا بالأجزاء المكتشفة داخل ملف مجمّع
+    const activeCount = (db.prepare('SELECT COUNT(*) c FROM documents WHERE draft_id=? AND replaced_by IS NULL AND parent_id IS NULL').get(d.id) as any).c;
     if (!replaceId && activeCount >= cfg.upload.maxFilesPerDraft) throw new AppError(422, 'too_many_files', `الحد الأقصى ${cfg.upload.maxFilesPerDraft} ملفات`);
     if (replaceId) {
       const old = db.prepare('SELECT id FROM documents WHERE id=? AND draft_id=? AND replaced_by IS NULL').get(replaceId, d.id);
@@ -49,7 +52,7 @@ export class DocumentService {
         .run(id, d.id, 'unknown', name, mime, file.buffer.length, extra.pages ?? null, extra.storage ?? null, sha256(file.buffer), status, error, Date.now());
     const reject = (msg: string, mime = 'application/octet-stream') => {
       insert('rejected', mime, msg);
-      if (replaceId) db.prepare('UPDATE documents SET replaced_by=? WHERE id=?').run(id, replaceId);
+      if (replaceId) this.markReplaced(replaceId, id);
       track(this.ctx, d.id, 'document_rejected');
       return this.result(id);
     };
@@ -90,15 +93,29 @@ export class DocumentService {
     const storage = newId();
     await fs.writeFile(path.join(cfg.uploadDir, storage), file.buffer, { mode: 0o600 });
     insert('processing', s.mime, null, { pages, storage });
-    if (replaceId) db.prepare('UPDATE documents SET replaced_by=? WHERE id=?').run(id, replaceId);
+    if (replaceId) this.markReplaced(replaceId, id);
+
+    // ملف فيه أكثر من مستند (سجل + ضريبة + عنوان في PDF واحد): كل جزء مكتشف يُقرأ ويُعرض وحده
+    const segments = splitByPages(lines, pages);
+    if (segments.length >= 2) {
+      const parts: string[] = [];
+      for (const seg of segments) {
+        const pid = newId('doc_');
+        const ex = extractFields(seg.lines);
+        const a = this.assess(ex, seg.lines, ocrUsed, meanConf, s.mime);
+        const range = seg.from === seg.to ? `ص${AR_NUM(seg.from)}` : `ص${AR_NUM(seg.from)}–${AR_NUM(seg.to)}`;
+        db.prepare('INSERT INTO documents(id,draft_id,kind,display_name,mime,size,pages,storage_key,sha256,status,error,extraction,created_at,parent_id,page_from,page_to) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+          .run(pid, d.id, ex.kind, `${KIND_LABEL[ex.kind]} · ${name} (${range})`.slice(0, 160), s.mime, 0, seg.to - seg.from + 1, storage, sha256(file.buffer), a.status, a.error, j.str({ ...ex, ocr: ocrUsed, meanConfidence: meanConf }), Date.now(), id, seg.from, seg.to);
+        track(this.ctx, d.id, a.status === 'read' ? 'document_read' : 'document_needs_correction', { kind: ex.kind, ocr: ocrUsed, combined: true });
+        parts.push(pid);
+      }
+      db.prepare("UPDATE documents SET kind='bundle', status='split', error=NULL, extraction=? WHERE id=?").run(j.str({ kind: 'bundle', fields: [], managers: [], flags: [], parts: segments.map((x) => ({ kind: x.kind, from: x.from, to: x.to })) }), id);
+      await this.journey.recompute(this.journey.load(d.id)!);
+      return { ...this.result(id), parts: parts.map((p) => this.result(p)) };
+    }
 
     const ex = extractFields(lines);
-    let status = 'read', error: string | null = null;
-    if (!lines.length) { status = 'needs_review'; error = ocrUsed || s.mime === 'application/pdf' ? 'لم نجد نصًا مقروءًا. ارفع نسخة أوضح أو أدخل البيانات يدويًا' : 'القراءة الآلية للصور غير مفعلة. أدخل البيانات يدويًا'; }
-    else if (ex.kind === 'unknown') { status = 'needs_review'; error = 'لم نتعرف على نوع المستند. المطلوب: السجل التجاري، شهادة الضريبة، العنوان الوطني، أو خطاب تفويض'; }
-    else if (ocrUsed && meanConf !== undefined && meanConf < 50) { status = 'needs_review'; error = 'الصورة غير واضحة، أعد رفع نسخة أوضح من هذا المستند'; }
-    else if (!ex.fields.length) { status = 'needs_review'; error = 'لم نستخرج حقولًا من المستند، أعد رفع نسخة أوضح'; }
-    else if (ex.fields.some((f) => f.confidence !== undefined && f.confidence < cfg.ocr.minConfidence)) { status = 'needs_review'; error = 'بعض القيم غير مؤكدة، راجعها في بطاقة المراجعة'; }
+    const { status, error } = this.assess(ex, lines, ocrUsed, meanConf, s.mime);
     db.prepare('UPDATE documents SET kind=?, status=?, error=?, extraction=? WHERE id=?').run(ex.kind, status, error, j.str({ ...ex, ocr: ocrUsed, meanConfidence: meanConf }), id);
     track(this.ctx, d.id, status === 'read' ? 'document_read' : 'document_needs_correction', { kind: ex.kind, ocr: ocrUsed });
     if (status !== 'read') track(this.ctx, d.id, 'document_read', { kind: ex.kind, ocr: ocrUsed, partial: true });
@@ -106,18 +123,45 @@ export class DocumentService {
     return this.result(id);
   }
 
+  /** حكم القراءة لمستند واحد (أو جزء من ملف مجمّع) */
+  private assess(ex: ExtractionResult, lines: Line[], ocrUsed: boolean, meanConf: number | undefined, mime: string): { status: string; error: string | null } {
+    const cfg = this.ctx.cfg;
+    if (!lines.length) return { status: 'needs_review', error: ocrUsed || mime === 'application/pdf' ? 'لم نجد نصًا مقروءًا. ارفع نسخة أوضح أو أدخل البيانات يدويًا' : 'القراءة الآلية للصور غير مفعلة. أدخل البيانات يدويًا' };
+    if (ex.kind === 'unknown') return { status: 'needs_review', error: 'لم نتعرف على نوع المستند. المطلوب: السجل التجاري، شهادة الضريبة، العنوان الوطني، أو خطاب تفويض' };
+    if (ocrUsed && meanConf !== undefined && meanConf < 50) return { status: 'needs_review', error: 'الصورة غير واضحة، أعد رفع نسخة أوضح من هذا المستند' };
+    if (!ex.fields.length) return { status: 'needs_review', error: 'لم نستخرج حقولًا من المستند، أعد رفع نسخة أوضح' };
+    if (ex.fields.some((f) => f.confidence !== undefined && f.confidence < cfg.ocr.minConfidence)) return { status: 'needs_review', error: 'بعض القيم غير مؤكدة، راجعها في بطاقة المراجعة' };
+    return { status: 'read', error: null };
+  }
+
+  /** استبدال مستند: إن كان ملفًا مجمّعًا تُستبدل أجزاؤه معه */
+  private markReplaced(oldId: string, newId_: string) {
+    this.ctx.db.prepare('UPDATE documents SET replaced_by=? WHERE id=? OR (parent_id=? AND replaced_by IS NULL)').run(newId_, oldId, oldId);
+  }
+
   async remove(d: DraftRow, docId: string) {
     if (d.account) throw new AppError(409, 'locked', 'تم إرسال الطلب');
-    const doc = this.ctx.db.prepare('SELECT * FROM documents WHERE id=? AND draft_id=?').get(docId, d.id) as any;
+    const { db } = this.ctx;
+    const doc = db.prepare('SELECT * FROM documents WHERE id=? AND draft_id=?').get(docId, d.id) as any;
     if (!doc) throw new AppError(404, 'doc_not_found', 'لم نجد المستند');
-    if (doc.storage_key) await fs.rm(path.join(this.ctx.cfg.uploadDir, doc.storage_key), { force: true });
-    this.ctx.db.prepare("UPDATE documents SET replaced_by='deleted', storage_key=NULL WHERE id=?").run(docId);
+    // الملف الأصلي مشترك بين أجزاء الملف المجمّع: لا يُحذف إلا إذا لم يبق جزء فعّال
+    const ids = [docId, ...(db.prepare('SELECT id FROM documents WHERE parent_id=? AND replaced_by IS NULL').all(docId) as any[]).map((x) => x.id)];
+    for (const x of ids) db.prepare("UPDATE documents SET replaced_by='deleted' WHERE id=?").run(x);
+    const key = doc.storage_key as string | null;
+    if (key) {
+      const stillUsed = (db.prepare("SELECT COUNT(*) c FROM documents WHERE storage_key=? AND replaced_by IS NULL AND status <> 'split'").get(key) as any).c > 0;
+      if (!stillUsed) {
+        await fs.rm(path.join(this.ctx.cfg.uploadDir, key), { force: true });
+        db.prepare("UPDATE documents SET storage_key=NULL WHERE storage_key=?").run(key);
+        if (doc.parent_id) db.prepare("UPDATE documents SET replaced_by='deleted' WHERE id=? AND replaced_by IS NULL").run(doc.parent_id);
+      }
+    }
     await this.journey.recompute(this.journey.load(d.id)!);
   }
 
   result(id: string) {
-    const x = this.ctx.db.prepare('SELECT id, kind, display_name, status, error, extraction, pages FROM documents WHERE id=?').get(id) as any;
+    const x = this.ctx.db.prepare('SELECT id, kind, display_name, status, error, extraction, pages, parent_id, page_from, page_to FROM documents WHERE id=?').get(id) as any;
     const ex = j.parse<any>(x.extraction);
-    return { id: x.id, kind: x.kind, kindLabel: KIND_LABEL[x.kind], name: x.display_name, status: x.status, error: x.error, pages: x.pages, fieldsRead: (ex?.fields ?? []).map((f: any) => f.key), flags: ex?.flags ?? [] };
+    return { id: x.id, kind: x.kind, kindLabel: KIND_LABEL[x.kind], name: x.display_name, status: x.status, error: x.error, pages: x.pages, fieldsRead: (ex?.fields ?? []).map((f: any) => f.key), flags: ex?.flags ?? [], parentId: x.parent_id ?? null, pageFrom: x.page_from ?? null, pageTo: x.page_to ?? null };
   }
 }

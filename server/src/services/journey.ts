@@ -178,10 +178,10 @@ export class JourneyService {
 
   /** حالة الرحلة كما يعرضها الخادم: الخطوة التالية تُحسب هنا فقط */
   view(d: DraftRow) {
-    const docs = (this.ctx.db.prepare('SELECT id, kind, display_name, mime, size, pages, status, error, extraction, replaced_by, created_at FROM documents WHERE draft_id=? ORDER BY created_at').all(d.id) as any[])
+    const docs = (this.ctx.db.prepare('SELECT id, kind, display_name, mime, size, pages, status, error, extraction, replaced_by, created_at, parent_id, page_from, page_to FROM documents WHERE draft_id=? ORDER BY created_at, page_from').all(d.id) as any[])
       .map((x) => {
         const ex = j.parse<any>(x.extraction);
-        return { id: x.id, kind: x.kind, name: x.display_name, mime: x.mime, size: x.size, pages: x.pages, status: x.status, error: x.error, replaced: !!x.replaced_by, flags: ex?.flags ?? [], fieldsRead: (ex?.fields ?? []).map((f: any) => f.key) };
+        return { id: x.id, kind: x.kind, name: x.display_name, mime: x.mime, size: x.size, pages: x.pages, status: x.status, error: x.error, replaced: !!x.replaced_by, flags: ex?.flags ?? [], fieldsRead: (ex?.fields ?? []).map((f: any) => f.key), parentId: x.parent_id ?? null, pageFrom: x.page_from ?? null, pageTo: x.page_to ?? null };
       });
     const active = docs.filter((x) => !x.replaced);
     const auth = this.authorization(d);

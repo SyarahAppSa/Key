@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { foldArabic } from '../../util/arabic.js';
+import { seedReporting } from './extras.js';
 import { shortRef, newId } from '../../util/ids.js';
 import type { FuelPolicy } from '../../domain/policy.js';
 import {
@@ -116,10 +117,11 @@ export class DemoCore {
     br('BR-DMM', 'ACC-DEMO-1', 'DMM', 'فرع الدمام');
     br('BR-RW-HQ', 'ACC-RUWAD', 'HQ', 'الفرع الرئيسي');
     const user = (u: PortalUser) => this.put('user', u.id, u.accountId, u.id, u);
-    user({ id: 'U-OWNER', accountId: 'ACC-DEMO-1', name: 'نورة الشهري (مالكة الحساب)', role: 'owner', branchIds: 'all' });
-    user({ id: 'U-RUH', accountId: 'ACC-DEMO-1', name: 'تركي الحربي (مدير فرع الرياض)', role: 'branch_manager', branchIds: ['BR-RUH'] });
-    user({ id: 'U-VIEW', accountId: 'ACC-DEMO-1', name: 'ريم العنزي (اطلاع فقط)', role: 'viewer', branchIds: 'all' });
-    user({ id: 'U-RUWAD', accountId: 'ACC-RUWAD', name: 'خالد العتيبي (الرواد)', role: 'owner', branchIds: 'all' });
+    user({ id: 'U-OWNER', accountId: 'ACC-DEMO-1', name: 'نورة الشهري (مالكة الحساب)', role: 'owner', branchIds: 'all', phone: '+966500000201', email: 'noura@alnokhba.example' });
+    user({ id: 'U-RUH', accountId: 'ACC-DEMO-1', name: 'تركي الحربي (مدير فرع الرياض)', role: 'branch_manager', branchIds: ['BR-RUH'], phone: '+966500000202', email: 'turki.ruh@alnokhba.example' });
+    user({ id: 'U-JED', accountId: 'ACC-DEMO-1', name: 'سارة القرشي (مديرة فرع جدة)', role: 'branch_manager', branchIds: ['BR-JED'], phone: '+966500000204', email: 'sara.jed@alnokhba.example' });
+    user({ id: 'U-VIEW', accountId: 'ACC-DEMO-1', name: 'ريم العنزي (اطلاع فقط)', role: 'viewer', branchIds: 'all', phone: '+966500000203', email: 'reem@alnokhba.example' });
+    user({ id: 'U-RUWAD', accountId: 'ACC-RUWAD', name: 'خالد العتيبي (الرواد)', role: 'owner', branchIds: 'all', phone: '+966500000301', email: 'khaled@alruwad.example' });
     const veh = (id: string, a: string, b: string, key: string, display: string, policy: FuelPolicy) =>
       this.put('vehicle', id, a, key, { id, accountId: a, branchId: b, plateKey: key, plateDisplay: display, status: 'active', policy });
     veh('VH-1', 'ACC-DEMO-1', 'BR-RUH', 'ABJ1234', 'ا ب ح 1234', { fuelType: 'diesel', value: 60, unit: 'liter', period: 'daily' });
@@ -136,6 +138,7 @@ export class DemoCore {
     tx('TX-4', 'ACC-DEMO-1', { id: 'TX-4', vehicleId: 'VH-4', at: now - 2 * 3600_000, station: 'محطة الكورنيش', fuelType: 'diesel', requested: { value: 20, unit: 'liter' }, status: 'declined', reason: 'vehicle_inactive' });
     this.put('driver', 'DR-1', 'ACC-DEMO-1', '+966500000101', { id: 'DR-1', accountId: 'ACC-DEMO-1', name: 'سعيد اليامي', phone: '+966500000101', inviteStatus: 'accepted' });
     this.put('link', 'VH-1', 'ACC-DEMO-1', 'VH-1', { vehicleId: 'VH-1', driverIds: ['DR-1'] });
+    seedReporting(this, now);
   }
 
   // ---------------- Registration ----------------
@@ -169,6 +172,8 @@ export class DemoCore {
   // ---------------- Identity ----------------
   identity: IdentityPort = {
     getUser: async (id) => this.get<PortalUser>('user', id),
+    getAccount: async (id) => { const a = this.get<any>('account', id); return a ? { id: a.id, name: a.name, status: a.status, suspendedAt: a.suspendedAt } : null; },
+    listAccountUsers: async (accountId) => this.all<PortalUser>('user', accountId),
     listDemoUsers: async () => this.all<PortalUser>('user').filter((u) => u.id.length < 10).map((u) => ({ ...u, accountName: this.get<any>('account', u.accountId)?.name })),
   };
   accountStatus(accountId: string) { return this.get<any>('account', accountId)?.status ?? null; }

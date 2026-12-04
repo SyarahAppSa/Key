@@ -84,6 +84,22 @@ export function loadConfig(overrides: Partial<Record<string, string>> = {}) {
       dailyCostCapUsd: num('AI_DAILY_COST_CAP_USD', 25),
       maxRequestsPerSessionPerMinute: num('AI_MAX_REQ_PER_SESSION_MIN', 20),
     },
+    reports: {
+      enabled: bool('REPORTS_ENABLED', true),
+      /** الرابط العام للبوابة في رسائل «عرض التقرير الكامل» */
+      publicUrl: (env.MIFTAH_PUBLIC_URL || 'http://localhost:8080').replace(/\/$/, ''),
+      /** قوالب واتساب المعتمدة في Meta؛ لا يُرسل غيرها */
+      whatsappTemplates: list('WHATSAPP_APPROVED_TEMPLATES', ['miftah_report_consent_v1', 'miftah_fuel_report_v1']),
+      /** أقصى مدى للسجل السابق المتاح للتقارير */
+      historyMonths: num('REPORTS_HISTORY_MONTHS', 24),
+      /** سياسة الحسابات المتوقفة: مدة إتاحة طلب تقرير فترة الاستخدام بعد الإيقاف */
+      suspendedAccessMonths: num('REPORTS_SUSPENDED_ACCESS_MONTHS', 12),
+      schedulerIntervalMs: num('REPORTS_SCHEDULER_INTERVAL_MS', 30_000),
+      maxDeliveryAttempts: num('REPORTS_MAX_DELIVERY_ATTEMPTS', 5),
+      recipientTokenHours: num('REPORTS_RECIPIENT_TOKEN_HOURS', 72),
+      /** تعريف التقرير: العمليات المكتملة + التسويات المكتملة في الفترة (يُطابق مع تعريف سيارة آب الحالي) */
+      includeStatuses: list('REPORTS_INCLUDE_STATUSES', ['completed']),
+    },
     previewTtlMinutes: num('PREVIEW_TTL_MINUTES', 30),
     journeyTargetSeconds: num('JOURNEY_TARGET_SECONDS', 60),
   };

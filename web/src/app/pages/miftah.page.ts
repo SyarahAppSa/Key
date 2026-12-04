@@ -1,4 +1,4 @@
-import { Component, inject, signal, OnInit, computed } from '@angular/core';
+import { Component, inject, signal, OnInit, OnDestroy, computed } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Api, ApiError, AR, type Caps, type DraftView } from '../core/api';
 import { Thread, type Msg } from '../chat/thread';
@@ -6,12 +6,17 @@ import { streamInto } from '../chat/stream';
 import { UploadCard, ReviewCard, OtpCard, ResumeCard } from '../chat/registration-cards';
 import { VehicleCard, ExcelVehiclesCard, DriversCard, type BranchOpt } from '../chat/fleet-cards';
 import { Progress } from './progress';
+import { DocRequestCard, PhoneLinkCard, HandoffCard } from '../chat/extras-cards';
+import { detectDocRequest } from '../chat/doc-intents';
+import { STEP_HELP, FIELD_HELP, highlight } from '../chat/help';
+
+const DOC_LABEL: Record<string, string> = { cr: 'السجل التجاري', vat: 'شهادة الضريبة', address: 'العنوان الوطني', authorization: 'خطاب التفويض' };
 
 type Mode = null | 'vehicle' | 'excel' | 'drivers';
 
 @Component({
   selector: 'app-miftah',
-  imports: [RouterLink, Thread, UploadCard, ReviewCard, OtpCard, ResumeCard, VehicleCard, ExcelVehiclesCard, DriversCard, Progress],
+  imports: [RouterLink, Thread, UploadCard, ReviewCard, OtpCard, ResumeCard, VehicleCard, ExcelVehiclesCard, DriversCard, Progress, DocRequestCard, PhoneLinkCard, HandoffCard],
   template: `
     <div class="head row">
       <h1>سجّل مع مفتاح</h1>
@@ -19,14 +24,21 @@ type Mode = null | 'vehicle' | 'excel' | 'drivers';
       <span class="spacer"></span>
       <button class="btn ghost small" (click)="classic()">المتابعة بالطريقة المعتادة</button>
       @if (v()) { <button class="btn ghost small" (click)="support()">الدعم</button> }
+      @if (v(); as d) { @if (!d.account) { <button class="btn ghost small" (click)="handoffOpen.set(true)" data-testid="handoff-open">أكمل مع موظف</button> } }
     </div>
-    @if (v(); as d) { <mft-progress [steps]="d.progress" [stage]="d.stage" [finished]="d.next === 'done'" /> }
+    @if (v(); as d) {
+      <div class="steprow"><mft-progress [steps]="d.progress" [stage]="d.stage" [finished]="d.next === 'done'" />
+        <button class="btn secondary small help" (click)="help()" data-testid="help-here">ساعدني هنا</button></div>
+    }
 
     <mft-thread [messages]="msgs()" (said)="onText($event)">
       @if (resuming()) {
         <mft-resume (resumed)="resumed($event)" />
       } @else if (v(); as d) {
-        @if (showUpload()) { <mft-upload [draft]="d" (updated)="setView($event)" (said)="say($event)" /> }
+        @if (handoffOpen() && !d.account) { <mft-handoff [draftId]="d.id" (done)="handedOff($event)" (closed)="handoffOpen.set(false)" /> }
+        @if (showUpload()) { <mft-upload [draft]="d" (updated)="setView($event)" (said)="say($event)" (askHolder)="askHolder($event)" (phone)="phoneOpen.set(true)" /> }
+        @if (phoneOpen() && !d.account) { <mft-phone-link [draftId]="d.id" (changed)="refresh()" (closed)="phoneOpen.set(false)" (said)="say($event)" /> }
+        @for (r of shownRequests(); track r.id) { <mft-doc-request [draftId]="d.id" [req]="r" (revoked)="revoked($event)" /> }
         @if (showReview()) { <mft-review [draft]="d" (updated)="setView($event)" (confirmed)="onChallenge($event)" /> }
         @if (d.next === 'verify_phone' && !editing()) {
           <mft-otp [draft]="d" [challenge]="challenge()" (verified)="verified($event)" (changeNumber)="editing.set(true)" (newChallenge)="onChallenge($event)" />
@@ -80,9 +92,9 @@ type Mode = null | 'vehicle' | 'excel' | 'drivers';
       }
     </mft-thread>
   `,
-  styles: `.head { margin-bottom: 8px; } .head h1 { margin: 0; }`,
+  styles: `.head { margin-bottom: 8px; } .head h1 { margin: 0; } .steprow { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; } .steprow mft-progress { flex: 1; } .help { flex: none; }`,
 })
-export class MiftahPage implements OnInit {
+export class MiftahPage implements OnInit, OnDestroy {
   api = inject(Api);
   router = inject(Router);
   route = inject(ActivatedRoute);
@@ -98,7 +110,13 @@ export class MiftahPage implements OnInit {
   vehicles = signal<any[]>([]);
   mode = signal<Mode>(null);
   finished = signal(false);
+  handoffOpen = signal(false);
+  phoneOpen = signal(false);
+  /** روابط «اطلب الورقة من صاحبها» المنشأة في هذه الجلسة (الرابط نفسه لا يُعاد من الخادم بعد إنشائه) */
+  shownRequests = signal<any[]>([]);
+  private reqTimer: any;
   private seq = 0;
+  ngOnDestroy() { clearInterval(this.reqTimer); }
   showUpload = computed(() => { const d = this.v(); return !!d && !d.account && ['upload', 'processing', 'review'].includes(d.next) && !this.editing(); });
   showReview = computed(() => { const d = this.v(); return !!d && !d.account && (d.next === 'review' || this.editing()); });
 
@@ -112,7 +130,7 @@ export class MiftahPage implements OnInit {
     const fresh = !!this.route.snapshot.queryParamMap.get('new');
     const cur = fresh ? null : ((await this.api.get('/api/drafts/current')).draft as DraftView | null);
     if (fresh) this.router.navigate([], { queryParams: {}, replaceUrl: true });
-    if (cur) { this.say(`رجعت! طلبك ${cur.ref} محفوظ، نكمل من آخر خطوة.`); this.setView(cur, true); return; }
+    if (cur) { this.say(`رجعت! طلبك ${cur.ref} محفوظ، نكمل من آخر خطوة.`); this.setView(cur, true); this.watchRequests(); return; }
     if (!c?.miftahAvailable) { this.router.navigate(['/register']); return; }
     this.say('أهلًا، أنا مفتاح. ارفع سجل شركتك والعنوان الوطني وشهادة الضريبة، وأنا أقرأها وأعبّي الطلب.');
     this.setView(await this.api.post('/api/drafts'), true);
@@ -184,9 +202,64 @@ export class MiftahPage implements OnInit {
   async classic() { const d = this.v(); if (d) await this.api.post(`/api/drafts/${d.id}/classic`).catch(() => null); this.router.navigate(['/register/classic']); }
   async support() { const d = this.v(); if (!d) return; const r = await this.api.post(`/api/drafts/${d.id}/support`); this.say(r.message); }
 
+  /* ---------- اطلب الورقة من صاحبها ---------- */
+  async askHolder(kind: string) {
+    const d = this.v(); if (!d) return;
+    try {
+      const r = await this.api.post(`/api/drafts/${d.id}/doc-requests`, { kind });
+      this.shownRequests.update((l) => [{ ...r, status: 'pending' }, ...l.filter((x) => x.kind !== kind)]);
+      this.say(`جهزت رابط يرفع فيه صاحب ${r.kindLabel} الورقة بس، بدون ما يشوف شي من طلبك. أرسله له من البطاقة، وأعلمك أول ما توصل.`);
+      this.watchRequests();
+    } catch (e) { this.say((e as ApiError).message, 'err'); }
+  }
+  revoked(id: string) { this.shownRequests.update((l) => l.map((x) => (x.id === id ? { ...x, status: 'revoked' } : x))); this.say('ألغيت الرابط، وما عاد يفتح.'); }
+  /** متابعة الروابط: أول ما تصل الورقة نبلغ العميل ونحدّث الطلب */
+  watchRequests() {
+    clearInterval(this.reqTimer);
+    const tick = async () => {
+      const d = this.v(); if (!d || d.account) { clearInterval(this.reqTimer); return; }
+      try {
+        const list: any[] = await this.api.get(`/api/drafts/${d.id}/doc-requests?notify=1`);
+        let arrived = false;
+        for (const r of list) if (r.notify) { arrived = true; this.say(`وصلت ${r.kindLabel}، وتقدر تكمل من هنا.`, 'ok'); }
+        this.shownRequests.update((l) => l.map((x) => ({ ...x, status: list.find((y) => y.id === x.id)?.status ?? x.status })));
+        if (arrived) await this.refresh();
+        if (!list.some((r) => r.status === 'pending')) clearInterval(this.reqTimer);
+      } catch {}
+    };
+    tick();
+    this.reqTimer = setInterval(tick, 3000);
+  }
+  /* ---------- ساعدني هنا ---------- */
+  help() {
+    const d = this.v(); if (!d) return;
+    if (this.showReview()) {
+      const b = d.blocking[0];
+      if (b) { this.say(`${b.label}: ${FIELD_HELP[b.key] ?? 'أكمل هذا الحقل.'}`); highlight(`#f-${b.key}`); return; }
+      if (!d.authorization.satisfied) { this.say('نحتاج نتأكد إن الممثل مدير في السجل التجاري، أو ترفق خطاب تفويض باسمه.'); highlight('.auth'); return; }
+      this.say('البيانات مكتملة؛ راجعها واضغط زر التأكيد، ونرسل لك رمز التحقق.'); highlight('[data-testid="confirm-review"]'); return;
+    }
+    if (d.next === 'upload' || d.next === 'processing') {
+      const have = new Set(d.documents.filter((x) => !x.replaced && (x.status === 'read' || x.status === 'needs_review')).map((x) => x.kind));
+      const miss = ['cr', 'vat', 'address'].filter((k) => !have.has(k));
+      if (have.size && miss.length) { this.say(`باقي ${DOC_LABEL[miss[0]]}: ارفعه أو صوّره، وإذا الورقة عند غيرك اطلبها من صاحبها برابط.`); highlight(`[data-testid="ask-${miss[0]}"]`) || highlight('[data-help="upload-start"]'); return; }
+    }
+    const tip = STEP_HELP[d.next];
+    if (tip) { this.say(tip.text); highlight(tip.target); }
+  }
+  handedOff(ref: string) { this.handoffOpen.set(false); this.say(`وصل ملخص حالتك للموظف (مرجع ${ref}). بيكمل معك من نفس الخطوة، وما شاركنا محتوى مستنداتك.`, 'ok'); }
+
   async onText(t: string) {
     this.user(t);
     const d = this.v();
+    // «الشهادة عند المحاسب»: رابط رفع لمستند واحد بدل إرسال الرسالة للمساعد
+    const ask = d && !d.account ? detectDocRequest(t) : null;
+    if (ask && d) {
+      const have = new Set(d.documents.filter((x) => !x.replaced && (x.status === 'read' || x.status === 'needs_review')).map((x) => x.kind));
+      const kind = ask.kind ?? ['cr', 'vat', 'address'].find((k) => !have.has(k));
+      if (kind) { await this.askHolder(kind); return; }
+      this.say('وش الورقة اللي عند غيرك؟ اكتب مثلًا «شهادة الضريبة عند المحاسب».'); return;
+    }
     const r = await streamInto(this.api, this.msgs, () => ++this.seq, t, d?.next ?? 'register');
     if (!r) return;
     const hasAccount = d?.account?.outcome === 'created' && d.account.accountStatus === 'active';

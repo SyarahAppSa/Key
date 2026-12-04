@@ -36,3 +36,23 @@
 4. اعتماد [سياسة الاحتفاظ والخصوصية](DATA_RETENTION.md)، وفئات البيانات المسموح لأي مزوّد OCR أو ذكاء اصطناعي معالجتها.
 5. مفاتيح OpenAI وAnthropic من مدير الأسرار، بمشروع اختبار منفصل عن الإنتاج.
 6. سر الجلسة وHTTPS، وإيقاف وضع العرض.
+
+## منافذ التقارير والشبكة والمحتوى
+
+| المنفذ | الدوال | المصدر الفعلي المطلوب | التجريبي |
+|---|---|---|---|
+| `ReportingPort` | `dataRange`, `listTransactions`, `officialSummary` | سجل عمليات سيارة آب وتقريرها الرسمي (التعريف الحالي: المكتمل + التسويات) | `DemoReporting` (سجل اصطناعي حتمي) |
+| `MessagingPort` | `sendWhatsAppTemplate`, `sendEmail`, `getMessage(key)` | مزوّد WhatsApp Business (قوالب معتمدة) ومزوّد البريد، مع مفتاح عدم التكرار | `DemoMessaging` (صندوق داخلي `/dev/outbox`) |
+| `NetworkPort` | `listStations` | دليل المحطات المعتمد (نوع الوقود، الساعات، الموقع، الحالة) | ٢٢ محطة اصطناعية |
+| `ContentPort` | `helpArticles`, `publishedCustomers` | مركز المساعدة المعتمد، وقائمة العملاء المنشورة (مع علامة اعتماد الترتيب) | ٨ مقالات و٤ أسماء تجريبية |
+| `BillingPort` | `getWallet`, `listInvoices` | المحفظة والفواتير | اصطناعي |
+| `IdentityPort` (إضافات) | `getAccount`, `listAccountUsers` | حالة الحساب ومستخدموه وجهات اتصالهم | اصطناعي |
+
+**المسارات الجديدة:**
+- `GET/POST /api/reports/schedules`, `PATCH /api/reports/schedules/:id`
+- `GET /api/reports/recipient-options`
+- `POST /api/reports/now`, `GET /api/reports/view/:id`
+- `GET /api/reports/confirm/:token`, `POST /api/reports/confirm`, `POST /api/reports/stop`
+- `POST /api/reports/suspended/start`, `POST /api/reports/suspended/verify`
+- `GET /api/stations/search`
+- التجريبي فقط: `GET /api/dev/outbox`, `POST /api/dev/reports/tick`

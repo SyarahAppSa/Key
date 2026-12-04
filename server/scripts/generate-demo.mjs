@@ -30,8 +30,27 @@ const docs = {
   '10-cr-suspended.pdf': page('السجل التجاري', [['الاسم التجاري', 'مؤسسة الساحل للتجارة'], ['رقم السجل التجاري', '4030555123'], ['حالة السجل', 'موقوف'], ['المدير', 'ماجد علي الزهراني']]),
 };
 
+// ملف PDF واحد فيه الأوراق الثلاث (سجل + ضريبة + عنوان وطني)، كل ورقة في صفحة — لاختبار اكتشاف المستندات داخل الملف
+const bodyOf = (html) => html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>'));
+const combined = (names) => docs[names[0]].replace(/<body>[\s\S]*<\/body>/, '<body>' + names.map((n, i) => `<section style="${i < names.length - 1 ? 'page-break-after:always' : ''}">${bodyOf(docs[n])}</section>`).join('') + '</body>');
+const combinedDocs = { '12-combined-alofoq.pdf': combined(['01-cr-alofoq.pdf', '02-vat-alofoq.pdf', '03-address-alofoq.png']) };
+const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7);
+
 const browser = await chromium.launch();
 const p = await browser.newPage({ viewport: { width: 900, height: 1000 }, deviceScaleFactor: 2 });
+for (const [name, html] of Object.entries(combinedDocs)) { await p.setContent(html); await p.pdf({ path: path.join(docsDir, name), format: 'A4' }); }
+// صفحات مصوّرة بالكاميرا (اصطناعية): لقطة بخلفية ورقية رمادية، ونسخة غير واضحة، ونسخة فيها لمعان — لاختبار الالتقاط وفحص الجودة
+const camDir = path.join(docsDir, 'camera'); fs.mkdirSync(camDir, { recursive: true });
+const cam = await browser.newPage({ viewport: { width: 800, height: 1100 }, deviceScaleFactor: 1 });
+const paper = (html, extra = '') => html.replace('<body>', `<body style="background:#f3f1ec;margin:0;${extra}">`);
+for (const [n, src] of [['cr', '01-cr-alofoq.pdf'], ['vat', '02-vat-alofoq.pdf'], ['address', '03-address-alofoq.png']]) {
+  await cam.setContent(paper(docs[src])); await cam.screenshot({ path: path.join(camDir, `page-${n}.jpg`), type: 'jpeg', quality: 85 });
+}
+await cam.setContent(paper(docs['02-vat-alofoq.pdf'], 'filter:blur(4px);')); await cam.screenshot({ path: path.join(camDir, 'page-vat-blurry.jpg'), type: 'jpeg', quality: 85 });
+await cam.setContent(paper(docs['02-vat-alofoq.pdf']).replace('</body>', '<div style="position:fixed;top:180px;left:160px;width:520px;height:420px;border-radius:50%;background:radial-gradient(#fff 0 60%,rgba(255,255,255,.85) 75%,rgba(255,255,255,0) 100%)"></div></body>'));
+await cam.screenshot({ path: path.join(camDir, 'page-vat-glare.jpg'), type: 'jpeg', quality: 85 });
+await cam.close();
+if (only === 'combined') { await browser.close(); console.log('generated combined + camera pages'); process.exit(0); }
 for (const [name, html] of Object.entries(docs)) {
   await p.setContent(html);
   if (name.endsWith('.pdf')) await p.pdf({ path: path.join(docsDir, name), format: 'A4' });

@@ -40,9 +40,13 @@ export interface RegistrationPort {
 }
 
 export type Role = 'owner' | 'admin' | 'branch_manager' | 'viewer';
-export type PortalUser = { id: string; accountId: string; name: string; role: Role; branchIds: string[] | 'all' };
+export type PortalUser = { id: string; accountId: string; name: string; role: Role; branchIds: string[] | 'all'; email?: string; phone?: string };
 export interface IdentityPort {
   getUser(userId: string): Promise<PortalUser | null>;
+  /** حالة الحساب (فعّال/قيد المراجعة/متوقف وتاريخ الإيقاف) */
+  getAccount(accountId: string): Promise<{ id: string; name: string; status: 'active' | 'pending_review' | 'suspended'; suspendedAt?: number } | null>;
+  /** مستخدمو الحساب وبيانات التواصل المسجّلة (لاختيار مستلمي التقارير) */
+  listAccountUsers(accountId: string): Promise<PortalUser[]>;
   /** للعرض التجريبي فقط: قائمة مستخدمين لتسجيل الدخول بدل الدخول الموحد للبوابة */
   listDemoUsers?(): Promise<(PortalUser & { accountName: string })[]>;
 }
@@ -96,4 +100,55 @@ export type OcrResult = { text: string; meanConfidence: number; lines: { text: s
 export interface OcrPort { recognize(image: Buffer): Promise<OcrResult> }
 export interface ScannerPort { scan(buf: Buffer): Promise<{ clean: boolean; signature?: string; engine: string }> }
 
-export type Integrations = { registration: RegistrationPort; identity: IdentityPort; fleet: FleetPort; verification: VerificationPort; ocr: OcrPort | null; scanner: ScannerPort };
+/** عملية تعبئة أو تسوية كما يسجلها نظام سيارة آب، لأغراض التقارير */
+export type ReportTx = {
+  id: string; accountId: string; branchId: string; vehicleId: string; plateDisplay: string; at: number;
+  liters: number; amountSar: number; fuelType: string; stationId?: string;
+  kind: 'purchase' | 'settlement';
+  /** completed = مكتملة؛ pending = لم تُسوَّ بعد؛ declined = مرفوضة؛ reversed = ملغاة */
+  status: 'completed' | 'pending' | 'declined' | 'reversed';
+  /** للتسوية: العملية الأصلية (المبلغ واللترات بالسالب للاسترداد) */
+  settlesTxId?: string;
+};
+export type OfficialSummary = { amountSar: number; liters: number; transactions: number; vehicles: number };
+export interface ReportingPort {
+  /** أول وآخر عملية متاحة للحساب */
+  dataRange(accountId: string): Promise<{ from: number | null; to: number | null }>;
+  listTransactions(accountId: string, from: number, to: number): Promise<ReportTx[]>;
+  /** ملخص تقرير سيارة آب الرسمي للفترة (للمطابقة) */
+  officialSummary(accountId: string, from: number, to: number, branchIds: string[] | null): Promise<OfficialSummary>;
+}
+
+/** واتساب للأعمال (قوالب معتمدة فقط) والبريد. يجب أن يكون الإرسال متساوي الأثر بالمفتاح */
+export interface MessagingPort {
+  sendWhatsAppTemplate(m: { to: string; template: string; language: 'ar'; params: string[]; buttonUrl?: string }, idempotencyKey: string): Promise<{ messageId: string }>;
+  sendEmail(m: { to: string; subject: string; text: string; buttonUrl?: string; buttonLabel?: string }, idempotencyKey: string): Promise<{ messageId: string }>;
+  /** هل أُرسلت رسالة بهذا المفتاح؟ يُستخدم عند غموض النتيجة قبل أي إعادة */
+  getMessage(idempotencyKey: string): Promise<{ messageId: string } | null>;
+}
+
+export type Station = { id: string; name: string; city: string; district: string; region: string; lat: number; lng: number; fuelTypes: string[]; hours: string | null; active: boolean };
+export interface NetworkPort {
+  /** دليل المحطات الفعّالة وتاريخ آخر تحديث */
+  listStations(): Promise<{ stations: Station[]; updatedAt: number }>;
+}
+
+export type HelpArticle = { id: string; title: string; keywords: string[]; answer: string; action?: { label: string; target: string }; url?: string };
+export type PublishedCustomers = { customers: { name: string; sector?: string; story?: string }[]; rankingApproved: boolean; updatedAt: number };
+export interface ContentPort {
+  /** إجابات مركز المساعدة المعتمدة */
+  helpArticles(): Promise<HelpArticle[]>;
+  /** العملاء وقصص النجاح المعتمدة للنشر */
+  publishedCustomers(): Promise<PublishedCustomers>;
+}
+
+export type Invoice = { id: string; period: string; amountSar: number; status: 'paid' | 'due'; dueAt: number };
+export interface BillingPort {
+  getWallet(accountId: string): Promise<{ balanceSar: number; updatedAt: number }>;
+  listInvoices(accountId: string, limit: number): Promise<Invoice[]>;
+}
+
+export type Integrations = {
+  registration: RegistrationPort; identity: IdentityPort; fleet: FleetPort; verification: VerificationPort; ocr: OcrPort | null; scanner: ScannerPort;
+  reporting: ReportingPort; messaging: MessagingPort; network: NetworkPort; content: ContentPort; billing: BillingPort;
+};

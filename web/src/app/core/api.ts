@@ -5,7 +5,7 @@ export class ApiError extends Error {
 }
 
 export type FieldView = { label: string; value: string | null; source: 'document' | 'customer' | 'verified' | null; status: 'ok' | 'needs_review' | 'missing' | 'conflict' | 'invalid'; note?: string; docName?: string; page?: number; candidates?: { value: string; docName: string; page: number }[] };
-export type DocView = { id: string; kind: string; name: string; status: string; error: string | null; replaced: boolean; flags: string[]; fieldsRead: string[]; pages: number | null };
+export type DocView = { id: string; kind: string; name: string; status: string; error: string | null; replaced: boolean; flags: string[]; fieldsRead: string[]; pages: number | null; parentId?: string | null; pageFrom?: number | null; pageTo?: number | null };
 export type DraftView = {
   id: string; ref: string; status: string; next: string; stage: number; progress: string[];
   documents: DocView[]; fields: Record<string, FieldView>; blocking: { key: string; label: string; status: string; note?: string }[];
@@ -23,11 +23,11 @@ export type Me = { user: { id: string; name: string; role: string; accountId: st
 @Injectable({ providedIn: 'root' })
 export class Api {
   readonly config = signal<any>(null);
-  async req<T = any>(method: string, url: string, body?: any): Promise<T> {
+  async req<T = any>(method: string, url: string, body?: any, extraHeaders: Record<string, string> = {}): Promise<T> {
     const isForm = body instanceof FormData;
     const res = await fetch(url, {
       method, credentials: 'same-origin',
-      headers: { 'x-miftah': '1', ...(body && !isForm ? { 'content-type': 'application/json' } : {}) },
+      headers: { 'x-miftah': '1', ...(body && !isForm ? { 'content-type': 'application/json' } : {}), ...extraHeaders },
       body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
     });
     const text = await res.text();
@@ -37,10 +37,13 @@ export class Api {
     return data as T;
   }
   get<T = any>(u: string) { return this.req<T>('GET', u); }
+  /** للصفحات العامة: الرمز في ترويسة لا في العنوان */
+  getWith<T = any>(u: string, h: Record<string, string>) { return this.req<T>('GET', u, undefined, h); }
+  postWith<T = any>(u: string, b: any, h: Record<string, string>) { return this.req<T>('POST', u, b, h); }
   post<T = any>(u: string, b: any = {}) { return this.req<T>('POST', u, b); }
   patch<T = any>(u: string, b: any) { return this.req<T>('PATCH', u, b); }
   del<T = any>(u: string) { return this.req<T>('DELETE', u); }
-  upload<T = any>(u: string, file: File) { const f = new FormData(); f.append('file', file, file.name); return this.req<T>('POST', u, f); }
+  upload<T = any>(u: string, file: File, headers: Record<string, string> = {}) { const f = new FormData(); f.append('file', file, file.name); return this.req<T>('POST', u, f, headers); }
   /**
    * محادثة بالبث (SSE عبر fetch لأن الطلب POST): ack فوري ثم delta ثم result.
    * الإلغاء (مغادرة الصفحة أو رسالة جديدة) يقطع الاتصال فيلغي الخادم طلب المزوّد.
@@ -85,7 +88,8 @@ export type AssistCard =
   | { card: 'move_vehicles'; vehicleIds: string[]; targetBranchId: string | null; errors: string[] }
   | { card: 'refuel_failure'; vehicleId: string | null; errors: string[] }
   | { card: 'open'; target: 'vehicle' | 'excel' | 'drivers' | 'status' | 'classic' | 'support' | 'help' }
-  | { card: 'none' };
+  | { card: 'none' }
+  | { card: 'answer' | 'figures' | 'wallet' | 'invoices' | 'stations' | 'coverage' | 'customers' | 'report_schedule' | 'report_ready'; [k: string]: any };
 export type AssistResult = { ref: string; intent: string; reply: string; card: AssistCard; source: 'model' | 'rules'; servedBy: string | null; fallbackUsed: boolean; interrupted: boolean; firstUsefulMs: number | null; totalMs: number; clientTotalMs?: number };
 
 export const AR = (n: number | string) => String(n).replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[+d]);

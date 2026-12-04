@@ -11,9 +11,11 @@
     "start": "npm start -w server",
     "test": "npm test -w server",
     "e2e": "node e2e/run.mjs",
+    "e2e:upload": "node e2e/upload.mjs",
     "demo:data": "node server/scripts/generate-demo.mjs",
     "retention:sweep": "npm run retention:sweep -w server",
-    "setup": "npm install && npm install --prefix web"
+    "setup": "npm install && npm install --prefix web",
+    "e2e:reports": "node e2e/reports.mjs"
   },
   "engines": {
     "node": ">=22.13"

@@ -7,5 +7,12 @@ export const routes: Routes = [
   { path: 'miftah', loadComponent: () => import('./pages/miftah.page').then((m) => m.MiftahPage), title: 'سجّل مع مفتاح' },
   { path: 'portal', loadComponent: () => import('./pages/portal.page').then((m) => m.PortalPage), title: 'بوابة الشركات | مفتاح' },
   { path: 'metrics', loadComponent: () => import('./pages/metrics.page').then((m) => m.MetricsPage), title: 'قياس الرحلة | مفتاح' },
+  { path: 'r', loadComponent: () => import('./pages/share.page').then((m) => m.SharePage), title: 'رفع مستند | سيارة آب' },
+  { path: 'm', loadComponent: () => import('./pages/phone.page').then((m) => m.PhonePage), title: 'التصوير بالجوال | مفتاح' },
+  { path: 'agent/handoffs', loadComponent: () => import('./pages/agent.page').then((m) => m.AgentPage), title: 'طلبات التحويل لموظف | مفتاح' },
+  { path: 'reports/:id', loadComponent: () => import('./pages/report.page').then((m) => m.ReportPage), title: 'تقرير الوقود | مفتاح' },
+  { path: 'r/confirm/:token', loadComponent: () => import('./pages/recipient.page').then((m) => m.RecipientPage), data: { mode: 'confirm' }, title: 'تأكيد استلام التقارير | سيارة آب' },
+  { path: 'r/stop/:token', loadComponent: () => import('./pages/recipient.page').then((m) => m.RecipientPage), data: { mode: 'stop' }, title: 'إيقاف استلام التقرير | سيارة آب' },
+  { path: 'dev/outbox', loadComponent: () => import('./pages/outbox.page').then((m) => m.OutboxPage), title: 'رسائل التقارير التجريبية | مفتاح' },
   { path: '**', redirectTo: 'register' },
 ];

@@ -53,8 +53,13 @@ import { Api, AR } from '../core/api';
         <div class="tile"><span class="k">أول رد مفيد — المئين ٩٥</span><span class="v">{{ sec(x.firstUseful.p95) }}</span><span class="s">{{ ar(x.firstUseful.within2s) }} من {{ ar(x.requests) }} خلال ثانيتين</span></div>
         <div class="tile"><span class="k">اكتمال الرد — المئين ٩٥</span><span class="v">{{ sec(x.complete.p95) }}</span><span class="s">{{ ar(x.complete.within5s) }} من {{ ar(x.requests) }} خلال ٥ ثوانٍ</span></div>
         <div class="tile"><span class="k">التحويل للمزوّد الاحتياطي</span><span class="v">{{ ar(x.fallback.count) }}</span><span class="s">نجح منها {{ ar(x.fallback.succeeded) }} · المئين ٩٥ {{ sec(x.fallback.p95TotalMs) }}</span></div>
+        <div class="tile" data-testid="no-ai"><span class="k">انحلّ بدون ذكاء اصطناعي</span><span class="v">{{ x.withoutAi.rate === null ? '—' : ar(x.withoutAi.rate) + '٪' }}</span><span class="s">{{ ar(x.withoutAi.count) }} من {{ ar(x.withoutAi.of) }} سؤال</span></div>
+        <div class="tile"><span class="k">تكلفة المحادثة المكتملة</span><span class="v">{{ usd(x.conversations.costPerCompletedUsd.avg) }}</span><span class="s">متوسط · المئين ٩٥ {{ usd(x.conversations.costPerCompletedUsd.p95) }} · {{ ar(x.conversations.completed) }} من {{ ar(x.conversations.total) }} محادثة</span></div>
         <div class="tile"><span class="k">مصدر الفهم</span><span class="v">{{ ar(x.bySource.model) }} <small>نموذج</small></span><span class="s">{{ ar(x.bySource.rules) }} قواعد · {{ ar(x.bySource.interrupted) }} انقطاع</span></div>
       </div>
+      <section class="card stack"><h3>كيف انحلّت الأسئلة</h3>
+        <div class="row">@for (r of resolutions(); track r[0]) { <span class="chip {{ r[0] === 'model' ? 'violet' : '' }}">{{ resName(r[0]) }}: {{ ar(r[1]) }}</span> }</div>
+      </section>
       <section class="card stack"><h3>لكل مزوّد</h3>
         <div class="scroll-x"><table class="t">
           <thead><tr><th>المزوّد</th><th>النموذج</th><th>الطلبات</th><th>نجح</th><th>مهلة</th><th>حصة</th><th>أخطاء</th><th>غير صالح</th><th>انقطاع</th><th>كاحتياطي</th><th>أول رد p95</th><th>الكامل p95</th><th>التكلفة $</th></tr></thead>
@@ -87,6 +92,9 @@ export class MetricsPage implements OnInit {
   simulated = computed(() => (this.a()?.status?.providers ?? []).some((p: any) => p.simulated));
   breakers = computed<[string, string][]>(() => Object.entries(this.a()?.status?.breakers ?? {}) as any);
   ar = AR;
+  resolutions = computed<[string, number][]>(() => Object.entries(this.a()?.byResolution ?? {}).sort((a: any, b: any) => b[1] - a[1]) as any);
+  resName = (k: string) => ({ faq: 'مركز المساعدة', account_data: 'أرقام الحساب', reports: 'التقارير', stations: 'المحطات', coverage: 'التغطية', customers: 'العملاء', out_of_scope: 'خارج النطاق (رد جاهز)', rules: 'قواعد', model: 'نموذج', clarify: 'سؤال توضيح', faq_missing: 'بلا جواب معتمد', interrupted: 'انقطاع', aborted: 'ألغاه العميل' } as any)[k] ?? k;
+  usd = (n: number | null) => (n === null || n === undefined ? '—' : '$' + n.toFixed(4));
   reasons = computed<[string, number][]>(() => Object.entries(this.m()?.dropReasons ?? {}) as any);
   private max = computed(() => Math.max(1, ...(this.m()?.stepAverages ?? []).map((s: any) => s.avgMs ?? 0)));
   ngOnInit() { this.load(); }

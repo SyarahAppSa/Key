@@ -4,14 +4,16 @@ import { Thread, type Msg } from '../chat/thread';
 import { VehicleCard, ExcelVehiclesCard, DriversCard } from '../chat/fleet-cards';
 import { LimitsCard, MoveCard, RefuelCard } from '../chat/ops-cards';
 import { streamInto } from '../chat/stream';
+import { RouterLink, Router } from '@angular/router';
+import { ReportSetup, ReportsManager, FiguresCard, AnswerCard, StationsCard, SuspendedReport } from '../chat/report-cards';
 
-type Mode = null | 'vehicle' | 'excel' | 'drivers' | 'limits' | 'move' | 'refuel';
+type Mode = null | 'vehicle' | 'excel' | 'drivers' | 'limits' | 'move' | 'refuel' | 'reports' | 'report_setup' | 'stations' | 'answer' | 'figures';
 const ROLE: Record<string, string> = { owner: 'مالك الحساب', admin: 'مدير', branch_manager: 'مدير فرع', viewer: 'اطلاع فقط' };
 
 /** البوابة: عند دخول العميل القائم يُفتح «مفتاح» بصلاحياته الحالية مباشرة */
 @Component({
   selector: 'app-portal',
-  imports: [Thread, VehicleCard, ExcelVehiclesCard, DriversCard, LimitsCard, MoveCard, RefuelCard],
+  imports: [Thread, VehicleCard, ExcelVehiclesCard, DriversCard, LimitsCard, MoveCard, RefuelCard, RouterLink, ReportSetup, ReportsManager, FiguresCard, AnswerCard, StationsCard, SuspendedReport],
   template: `
     @if (loading()) { <div class="row"><span class="spinner"></span> تحميل…</div> }
     @else if (!me()?.user) {
@@ -26,7 +28,9 @@ const ROLE: Record<string, string> = { owner: 'مالك الحساب', admin: '�
       @let u = me()!.user!;
       <div class="row head">
         <div><h1>{{ u.name }}</h1><span class="chip">{{ role[u.role] }}</span> <span class="chip">{{ u.branches.length === 1 ? u.branches[0].name : ar(u.branches.length) + ' فروع' }}</span></div>
-        <span class="spacer"></span><button class="btn ghost small" (click)="logout()">خروج</button>
+        <span class="spacer"></span>
+        @if (api.config()?.demoMode) { <a class="btn ghost small" routerLink="/dev/outbox">رسائل التقارير (تجريبي)</a> }
+        <button class="btn ghost small" (click)="logout()">خروج</button>
       </div>
       <div class="layout">
         <section class="card stack fleet" aria-labelledby="fl-h">
@@ -43,7 +47,9 @@ const ROLE: Record<string, string> = { owner: 'مالك الحساب', admin: '�
           </table></div>
         </section>
         <section class="stack" aria-label="مفتاح">
-          @if (!me()!.miftahAvailable) {
+          @if (me()!.accountStatus === 'suspended') {
+            <mft-suspended-report />
+          } @else if (!me()!.miftahAvailable) {
             <p class="note info">مفتاح غير مفعّل لهذا الحساب بعد.</p>
           } @else {
             <div class="row">
@@ -61,6 +67,8 @@ const ROLE: Record<string, string> = { owner: 'مالك الحساب', admin: '�
                     <button class="btn secondary" (click)="open('move')">انقل مركبات</button>
                   }
                   <button class="btn secondary" (click)="open('refuel')">ليش ما عبّت؟</button>
+                  <button class="btn secondary" (click)="open('reports')">تقارير مفتاح</button>
+                  <button class="btn secondary" (click)="open('stations')">محطات قريبة</button>
                 </div>
               }
               @if (caps(); as c) {
@@ -70,6 +78,11 @@ const ROLE: Record<string, string> = { owner: 'مالك الحساب', admin: '�
                 @if (mode() === 'limits') { <mft-limits [caps]="c" [branches]="ov()?.branches ?? []" [vehicles]="ov()?.vehicles ?? []" [initial]="initial()" (done)="opsDone($event)" /> }
                 @if (mode() === 'move') { <mft-move [branches]="ov()?.branches ?? []" [vehicles]="ov()?.vehicles ?? []" [initial]="initial()" (done)="opsDone($event)" /> }
                 @if (mode() === 'refuel') { <mft-refuel [vehicles]="ov()?.vehicles ?? []" [initialVehicleId]="initial()?.vehicleId ?? null" (action)="refuelAction($event)" /> }
+                @if (mode() === 'reports') { <mft-reports [branches]="u.branches" /> }
+                @if (mode() === 'report_setup') { <mft-report-setup [initial]="initial()?.drafts ?? []" [errors]="initial()?.errors ?? []" [branches]="u.branches" (created)="say('فعّلت التقارير. يوصل كل مستلم طلب تأكيد، ويبدأ الإرسال بعد موافقته.', 'ok')" (cancelled)="mode.set(null)" /> }
+                @if (mode() === 'stations') { <mft-stations [fuel]="initial()?.fuel ?? null" [initialResults]="initial()?.results ?? []" [updatedAt]="initial()?.updatedAt ?? 0" /> }
+                @if (mode() === 'answer') { <mft-answer [title]="initial()?.title" [action]="initial()?.action" (act)="act($event)" /> }
+                @if (mode() === 'figures') { <mft-figures [lines]="initial()?.lines ?? []" [periodLabel]="initial()?.periodLabel ?? ''" [reportId]="initial()?.reportId ?? null" /> }
                 @if (mode()) { <button class="btn ghost" (click)="mode.set(null)">إغلاق البطاقة</button> }
               }
             </mft-thread>
@@ -89,6 +102,7 @@ const ROLE: Record<string, string> = { owner: 'مالك الحساب', admin: '�
 })
 export class PortalPage implements OnInit {
   api = inject(Api);
+  router = inject(Router);
   me = signal<Me | null>(null);
   ov = signal<any>(null);
   users = signal<any[]>([]);
@@ -109,7 +123,7 @@ export class PortalPage implements OnInit {
       this.me.set(await this.api.get('/api/me'));
       if (this.me()?.user) {
         this.ov.set(await this.api.get('/api/fleet/overview').catch(() => null));
-        if (!this.msgs().length) this.say(`أهلًا ${this.me()!.user!.name.split(' ')[0]}. أقدر أضيف مركبات بسياسة وقودها، أستورد أسطولك من Excel، أضيف السائقين، أعدّل الحدود، أنقل المركبات بين الفروع، وأشرح ليش مركبة ما قدرت تعبي — حسب صلاحياتك.`);
+        if (!this.msgs().length) this.say(`أهلًا ${this.me()!.user!.name.split(' ')[0]}. أقدر أضيف مركبات بسياسة وقودها، أستورد أسطولك من Excel، أضيف السائقين، أعدّل الحدود، أنقل المركبات بين الفروع، أشرح ليش مركبة ما قدرت تعبي، أجهز تقارير الصرف وأرسلها لك بالواتساب أو الإيميل، وأدلك على أقرب محطة — حسب صلاحياتك.`);
       } else if (this.api.config()?.demoMode !== false) this.users.set(await this.api.get('/api/demo/users').catch(() => []));
     } finally { this.loading.set(false); }
   }
@@ -136,6 +150,16 @@ export class PortalPage implements OnInit {
     if (a.type === 'change_limits') this.open('limits', { vehicleIds: [a.vehicleId] });
     else this.say('شارك مرجع العملية الظاهر في البطاقة مع فريق الدعم ليراجعها معك.');
   }
+  /** زر الخطوة في جواب مركز المساعدة */
+  act(target: string) {
+    const canWrite = this.me()?.user?.canWrite;
+    const need = () => this.say('هذا يحتاج صلاحية تنفيذ على الفرع، وصلاحيتك الحالية اطلاع فقط.', 'warn');
+    if (['vehicle', 'excel', 'drivers', 'limits', 'move'].includes(target)) return canWrite ? this.open(target as Mode) : need();
+    if (target === 'reports' || target === 'refuel' || target === 'stations') return this.open(target as Mode);
+    if (target === 'wallet') return this.onText('كم رصيد المحفظة؟');
+    if (target === 'invoices') return this.onText('وش آخر الفواتير؟');
+    if (target === 'register') return this.router.navigate(['/register']);
+  }
   async onText(t: string) {
     this.msgs.update((m) => [...m, { id: ++this.seq, from: 'user', text: t }]);
     const r = await streamInto(this.api, this.msgs, () => ++this.seq, t, 'portal');
@@ -161,6 +185,11 @@ export class PortalPage implements OnInit {
         this.open('move', { vehicleIds: c.vehicleIds, targetBranchId: c.targetBranchId });
         break;
       case 'refuel_failure': this.open('refuel', { vehicleId: c.vehicleId }); break;
+      case 'report_schedule': this.open('report_setup', { drafts: c['drafts'], errors: c['errors'] }); break;
+      case 'report_ready': case 'figures': this.open('figures', c); break;
+      case 'answer': this.open('answer', c); break;
+      case 'stations': this.open('stations', c); break;
+      case 'customers': for (const x of (c['customers'] ?? []).filter((x: any) => x.story)) this.say(`${x.name}: ${x.story}`); break;
     }
   }
 }

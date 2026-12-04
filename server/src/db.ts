@@ -63,6 +63,58 @@ CREATE TABLE fleet_ops (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, user_id T
 `,
     down: `DROP TABLE fleet_ops; DROP TABLE assist_requests; DROP TABLE ai_calls;`,
   },
+  {
+    id: 3,
+    up: `
+-- تقارير مفتاح: جداول الإرسال، المستلمون وموافقتهم، لقطات التقارير، والتسليم متساوي الأثر
+CREATE TABLE report_schedules (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, created_by TEXT NOT NULL, frequency TEXT NOT NULL,
+  weekday INTEGER, monthday INTEGER, time_hm TEXT NOT NULL, scope TEXT NOT NULL, status TEXT NOT NULL,
+  next_run_at INTEGER, last_run_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE INDEX report_schedules_due ON report_schedules(status, next_run_at);
+CREATE TABLE report_recipients (id TEXT PRIMARY KEY, schedule_id TEXT NOT NULL, account_id TEXT NOT NULL, user_id TEXT NOT NULL,
+  channel TEXT NOT NULL, status TEXT NOT NULL, consent_at INTEGER, consent_template TEXT, token_hash TEXT, token_expires INTEGER,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE INDEX report_recipients_schedule ON report_recipients(schedule_id);
+CREATE TABLE report_snapshots (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, schedule_id TEXT, created_by TEXT, frequency TEXT NOT NULL,
+  scope TEXT NOT NULL, period_from INTEGER NOT NULL, period_to INTEGER NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE report_runs (schedule_id TEXT NOT NULL, period_from INTEGER NOT NULL, snapshot_id TEXT NOT NULL, created_at INTEGER NOT NULL,
+  PRIMARY KEY(schedule_id, period_from));
+CREATE TABLE report_deliveries (key TEXT PRIMARY KEY, schedule_id TEXT, recipient_id TEXT NOT NULL, snapshot_id TEXT NOT NULL,
+  channel TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, message_id TEXT, error TEXT,
+  next_attempt_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE INDEX report_deliveries_pending ON report_deliveries(status, next_attempt_at);
+-- كيف حُلّ كل سؤال (بلا نموذج أو به) وتكلفته، لقياس التكلفة لكل محادثة
+ALTER TABLE assist_requests ADD COLUMN resolution TEXT;
+ALTER TABLE assist_requests ADD COLUMN used_ai INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assist_requests ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
+`,
+    down: `ALTER TABLE assist_requests DROP COLUMN cost_usd; ALTER TABLE assist_requests DROP COLUMN used_ai; ALTER TABLE assist_requests DROP COLUMN resolution;
+DROP TABLE report_deliveries; DROP TABLE report_runs; DROP TABLE report_snapshots; DROP TABLE report_recipients; DROP TABLE report_schedules;`,
+  },
+  {
+    id: 4,
+    up: `
+-- مستند مركّب (عدة أوراق في PDF واحد): كل جزء مكتشف صف مستقل يشير للأصل ونطاق صفحاته
+ALTER TABLE documents ADD COLUMN parent_id TEXT;
+ALTER TABLE documents ADD COLUMN page_from INTEGER;
+ALTER TABLE documents ADD COLUMN page_to INTEGER;
+-- «اطلب الورقة من صاحبها»: رابط لمستند واحد، الرمز مخزن كبصمة فقط
+CREATE TABLE doc_requests (id TEXT PRIMARY KEY, draft_id TEXT NOT NULL, kind TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL,
+  status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, doc_id TEXT, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL,
+  used_at INTEGER, revoked_at INTEGER, notified_at INTEGER);
+CREATE INDEX doc_requests_draft ON doc_requests(draft_id);
+-- «صوّرها بجوالك»: ربط جوال بمسودة برمز قصير يؤكده صاحب الجلسة على الكمبيوتر
+CREATE TABLE device_links (id TEXT PRIMARY KEY, draft_id TEXT NOT NULL, session_id TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL,
+  phone_key_hash TEXT UNIQUE, code_hash TEXT, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, uploads INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, claimed_at INTEGER, confirmed_at INTEGER);
+CREATE INDEX device_links_draft ON device_links(draft_id);
+-- «أكمل مع موظف»: ملخص الحالة فقط وبموافقة العميل
+CREATE TABLE handoffs (id TEXT PRIMARY KEY, ref TEXT UNIQUE NOT NULL, draft_id TEXT NOT NULL, summary TEXT NOT NULL,
+  status TEXT NOT NULL, consent_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
+`,
+    down: `DROP TABLE handoffs; DROP TABLE device_links; DROP TABLE doc_requests;
+ALTER TABLE documents DROP COLUMN page_to; ALTER TABLE documents DROP COLUMN page_from; ALTER TABLE documents DROP COLUMN parent_id;`,
+  },
 ];
 
 export function openDb(file: string): DB {

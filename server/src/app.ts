@@ -25,6 +25,10 @@ import type { LlmProvider } from './ai/providers.js';
 import { journeyReport, track } from './services/metrics.js';
 import { audit } from './services/audit.js';
 import { REDACT_PATHS } from './util/redact.js';
+import { registerRegistrationExtras } from './routes/registration-extras.js';
+import { registerReportsRoutes } from './routes/reports.js';
+import { ReportsService } from './services/reports.js';
+import { DemoReporting, DemoMessaging, DemoNetwork, DemoContent, DemoBilling } from './integrations/demo/extras.js';
 
 declare module 'fastify' { interface FastifyRequest { sess: Session | null } }
 
@@ -34,8 +38,10 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
   const core = new DemoCore(cfg.dbFile === ':memory:' ? ':memory:' : path.join(cfg.dataDir, 'core-demo.db'));
   const verification = new DemoVerification(db, cfg);
   const ocr = cfg.ocr.provider === 'tesseract' && (await TesseractOcr.available()) ? new TesseractOcr() : null;
+  const demoMessaging = new DemoMessaging(core, cfg.reports.whatsappTemplates);
   const int: Integrations = {
     registration: core.registration, identity: core.identity, fleet: core.fleet, verification, ocr,
+    reporting: new DemoReporting(core), messaging: demoMessaging, network: new DemoNetwork(), content: new DemoContent(), billing: new DemoBilling(core),
     scanner: cfg.scanner.clamdHost ? new ClamdScanner(cfg.scanner.clamdHost, cfg.scanner.clamdPort) : new SignatureScanner(),
     ...opts.integrations,
   };
@@ -49,7 +55,8 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
   const documents = new DocumentService(ctx, journey);
   const registration = new RegistrationService(ctx, journey, sessions);
   const fleet = new FleetService(ctx, journey);
-  const assist = new AssistService(ctx, opts.aiProviders);
+  const reports = new ReportsService(ctx);
+  const assist = new AssistService(ctx, opts.aiProviders, reports);
   const fleetOps = new FleetOpsService(ctx);
   const recovered = fleet.recoverInterrupted();
   if (recovered) app.log.warn({ recovered }, 'interrupted batches marked for retry');
@@ -321,7 +328,7 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
       return { ok: true };
     });
     app.get('/api/dev/inbox', async () => verification.inbox);
-    app.post('/api/dev/reset', async () => { core.reset(); return { ok: true }; });
+    app.post('/api/dev/reset', async () => { core.reset(); db.exec('DELETE FROM report_deliveries; DELETE FROM report_runs; DELETE FROM report_snapshots; DELETE FROM report_recipients; DELETE FROM report_schedules;'); return { ok: true }; });
     app.get('/api/dev/faults', async () => core.faults.list());
     app.post('/api/dev/faults', async (req) => { const b = body(req); core.faults.inject(String(b.op), b.mode, Number(b.times ?? 1), b.match); return core.faults.list(); });
     app.delete('/api/dev/faults', async () => { core.faults.clear(); return []; });
@@ -334,6 +341,12 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
     });
   }
 
+  // مسارات التسجيل الإضافية: المصدر في المستند، طلب الورقة، التصوير بالجوال، التحويل لموظف
+  registerReportsRoutes(app, { ctx, reports, user, needSession, demoOutbox: int.messaging === demoMessaging ? demoMessaging : null });
+  reports.start();
+  app.addHook('onClose', async () => reports.stop());
+  registerRegistrationExtras(app, { ctx, journey, documents, draftOf });
+
   // ---------------- الواجهة ----------------
   if (fs.existsSync(cfg.webDist)) {
     await app.register(fstatic, { root: cfg.webDist, wildcard: false });
@@ -343,5 +356,5 @@ export async function buildApp(opts: { config?: Config; integrations?: Partial<I
     });
   }
 
-  return { app, ctx, core, verification, journey, fleet, sessions, assist, fleetOps };
+  return { app, ctx, core, verification, journey, fleet, sessions, assist, fleetOps, reports, messaging: demoMessaging };
 }
