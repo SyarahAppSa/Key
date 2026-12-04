@@ -117,11 +117,13 @@ export class DocumentService {
 
     let ex = extractFields(lines);
     // «إثبات العنوان الوطني» الممسوح: قارئ مخصص يزيل حدود المربعات ويصوّت بين عدة قراءات
-    if (ocrUsed && s.mime === 'application/pdf' && isAddressProof(lines.map((l) => l.text).join('\n'))) {
+    const proofLike = isAddressProof(lines.map((l) => l.text).join('\n'));
+    if (ocrUsed && s.mime === 'application/pdf' && (proofLike || ex.kind === 'address')) {
       try {
         const r = await ocrAddressProof(file.buffer);
         const pf = parseAddressProof(r.latin, r.arabic);
-        if (pf.length) {
+        this.ctx.log.info({ docId: id, proofLike, kind: ex.kind, proofFields: pf.length, genericFields: ex.fields.length }, 'address proof reader');
+        if (pf.length >= (proofLike ? 1 : 3)) {
           // نعتمد حقول القارئ المخصص فقط: القراءة العامة لهذه الوثيقة تلتقط أرقامًا مشوهة (رقم الحساب مثلًا)، والاسم يُؤخذ من السجل
           ex = { ...ex, kind: 'address', fields: pf };
           meanConf = Math.max(meanConf ?? 0, 80);

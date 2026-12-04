@@ -96,6 +96,15 @@ describe('٠٢ ملف غير واضح أو حقلان متعارضان', () => {
     const pv = await c.post('/api/fleet/vehicles/preview', { origin: 'form', items: [{ plate: 'ABJ 1', policy: { fuelType: 'diesel', value: 1, unit: 'liter', period: 'daily' } }] });
     expect(pv.status).toBe(409);
   });
+  it('الافتراضي: لا يُطلب إثبات تفويض، وممثل غير مدير يكمل مباشرة', async () => {
+    const t = await setup({ AUTHORIZATION_POLICY: 'none' });
+    const c = t.client();
+    const d = (await c.post('/api/drafts')).body;
+    await c.doc(d.id, '04-cr-almadar.pdf');
+    const v = (await c.patch(`/api/drafts/${d.id}/fields`, { vatNumber: '300000000000003', addrShortCode: 'DMMA1234', addrBuildingNo: '1234', addrDistrict: 'الشاطئ', addrPostalCode: '32415', email: 'ops@madar.example', phone: '0558880000', repName: 'هند خالد المطيري' })).body;
+    expect(v.authorization).toMatchObject({ basis: 'not_required', satisfied: true });
+    expect((await c.post(`/api/drafts/${d.id}/review/confirm`, { hash: v.review.hash })).status).toBe(200);
+  });
   it('ممثل غير مدير: يطلب خطاب تفويض ثم يحيل للمراجعة', async () => {
     const t = await setup();
     const c = t.client();

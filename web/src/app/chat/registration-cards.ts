@@ -277,6 +277,7 @@ const STATUS: Record<string, [string, string]> = { ok: ['', ''], needs_review: [
         </div>
       </ng-template>
       @if (srcKey(); as sk) { <mft-source [draft]="draft()" [field]="sk" (updated)="updated.emit($event)" (closed)="srcKey.set(null)" /> }
+      @if (draft().authorization.basis !== 'not_required') {
       <div class="auth stack">
         <b>إثبات التفويض</b>
         @if (draft().authorization.satisfied) {
@@ -286,6 +287,7 @@ const STATUS: Record<string, [string, string]> = { ok: ['', ''], needs_review: [
           <label class="btn secondary small">إرفاق خطاب تفويض<input type="file" class="sr-only" accept=".pdf,.jpg,.jpeg,.png" (change)="letter($event)" /></label>
         }
       </div>
+      }
       @if (error()) { <p class="note err" role="alert">{{ error() }}</p> }
       <button class="btn block" (click)="confirm()" [disabled]="!ready() || busy()" data-testid="confirm-review">
         @if (busy()) { <span class="spinner"></span> }

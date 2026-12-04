@@ -45,8 +45,8 @@ export function loadConfig(overrides: Partial<Record<string, string>> = {}) {
     registration: {
       emailVerificationRequired: bool('EMAIL_VERIFICATION_REQUIRED', false),
       vatRequired: bool('VAT_REQUIRED', true),
-      /** cr_manager_or_letter: الممثل مدير مسجّل في السجل التجاري، أو خطاب تفويض يحوّل الطلب للمراجعة */
-      authorizationPolicy: (env.AUTHORIZATION_POLICY || 'cr_manager_or_letter') as 'cr_manager_or_letter' | 'none',
+      /** none (الافتراضي): لا يُطلب إثبات تفويض. cr_manager_or_letter: الممثل مدير مسجّل في السجل التجاري، أو خطاب تفويض يحوّل الطلب للمراجعة */
+      authorizationPolicy: (env.AUTHORIZATION_POLICY || 'none') as 'cr_manager_or_letter' | 'none',
     },
     ocr: { provider: (env.OCR_PROVIDER || 'tesseract') as 'tesseract' | 'none', minConfidence: num('OCR_MIN_CONFIDENCE', 80) },
     scanner: { clamdHost: env.CLAMD_HOST || '', clamdPort: num('CLAMD_PORT', 3310) },

@@ -71,7 +71,7 @@ npm run build && npm start
 | `OTP_MAX_SENDS_PER_HOUR` | `5` | حد الإرسال للرقم بالساعة |
 | `EMAIL_VERIFICATION_REQUIRED` | `false` | تفعيل التحقق من البريد |
 | `VAT_REQUIRED` | `true` | إلزام الرقم الضريبي |
-| `AUTHORIZATION_POLICY` | `cr_manager_or_letter` | `none` لتعطيل شرط التفويض |
+| `AUTHORIZATION_POLICY` | `none` | `none` (الافتراضي): لا يُطلب إثبات تفويض لممثل المنشأة. `cr_manager_or_letter`: الممثل مدير مسجّل في السجل التجاري أو يرفق خطاب تفويض |
 | `OCR_PROVIDER` | `tesseract` | `none` لإيقاف OCR |
 | `OCR_MIN_CONFIDENCE` | `80` | أقل ثقة لقبول قيمة من صورة دون «تحتاج مراجعة» |
 | `OCR_CONCURRENCY` | `2` | عمليات OCR المتزامنة (كل عملية بخيط واحد) |
