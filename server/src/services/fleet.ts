@@ -139,7 +139,7 @@ export class FleetService {
           row.policy = pol as FuelPolicy;
           row.policyText = describePolicy(row.policy, caps);
           const max = b?.maxLimits?.[row.policy.unit]?.[row.policy.period];
-          if (max !== undefined && row.policy.value > max) row.errors.push(`يتجاوز الحد الأعلى المعتمد لـ${b!.name}: ${max} ${label(caps, 'units', row.policy.unit)} ${label(caps, 'periods', row.policy.period)}`);
+          if (max !== undefined && row.policy.value > max) row.errors.push(`يتجاوز الحد الأعلى المعتمد في ${b!.name}: ${max} ${label(caps, 'units', row.policy.unit)} ${label(caps, 'periods', row.policy.period)}`);
         }
       } else if (!row.conflict) row.errors.push('حدد سياسة الوقود (النوع والحد والوحدة والدورية)');
       if (row.errors.length && row.status === 'ok') row.status = 'error';

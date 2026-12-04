@@ -188,7 +188,7 @@ export class DemoCore {
         if (!v || v.accountId !== a) throw new BusinessRuleError('VEHICLE_NOT_FOUND', 'المركبة غير موجودة');
         const br = this.get<Branch>('branch', v.branchId);
         const max = br?.maxLimits?.[p.unit]?.[p.period];
-        if (max !== undefined && p.value > max) throw new BusinessRuleError('BRANCH_LIMIT', `يتجاوز الحد الأعلى لـ${br!.name} (${max})`);
+        if (max !== undefined && p.value > max) throw new BusinessRuleError('BRANCH_LIMIT', `يتجاوز الحد الأعلى المعتمد في ${br!.name} (${max})`);
         return this.put('vehicle', v.id, a, v.plateKey, { ...v, policy: p });
       });
     },
