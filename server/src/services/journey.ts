@@ -110,11 +110,11 @@ export class JourneyService {
         const cur = fields[key];
         const cand = { value: norm.value, docId: doc.id, docName: doc.display_name, page: f.page };
         if (cur.value === null && cur.status !== 'conflict') {
-          const lowConf = f.confidence !== undefined && f.confidence < minConf;
+          const lowConf = (f.confidence !== undefined && f.confidence < minConf) || !!(f as any).guessed;
           fields[key] = {
             value: norm.value, source: 'document', docId: doc.id, docName: doc.display_name, page: f.page, confidence: f.confidence,
             status: norm.error ? 'invalid' : lowConf ? 'needs_review' : 'ok',
-            note: norm.error ?? (lowConf ? 'قراءة غير مؤكدة من صورة، راجع القيمة' : undefined), candidates: [cand],
+            note: norm.error ?? ((f as any).guessed ? 'قرأنا الاسم من السجل بدون عنوان واضح، تأكد منه' : lowConf ? 'قراءة غير مؤكدة من صورة، راجع القيمة' : undefined), candidates: [cand],
           };
         } else {
           const same = key === 'companyName' ? sameCompanyName(cur.value ?? cur.candidates?.[0]?.value ?? '', norm.value) : (cur.value ?? cur.candidates?.[0]?.value) === norm.value;

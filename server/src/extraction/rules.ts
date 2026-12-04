@@ -6,13 +6,18 @@ import { foldArabic, latinDigits, cleanText } from '../util/arabic.js';
 
 export type DocKind = 'cr' | 'vat' | 'address' | 'authorization' | 'unknown';
 export type Line = { text: string; page: number; confidence?: number };
-export type Extracted = { key: string; value: string; page: number; confidence?: number; rawLabel?: string };
+export type Extracted = { key: string; value: string; page: number; confidence?: number; rawLabel?: string; guessed?: boolean };
 export type ExtractionResult = { kind: DocKind; fields: Extracted[]; managers: string[]; flags: string[] };
 
 export const FIELD_KEYS = ['companyName', 'crNumber', 'vatNumber', 'addrShortCode', 'addrBuildingNo', 'addrStreet', 'addrDistrict', 'addrCity', 'addrPostalCode', 'addrAdditionalNo', 'email', 'phone', 'repName'] as const;
 export type FieldKey = (typeof FIELD_KEYS)[number];
 
 export function detectKind(text: string): DocKind {
+  // عنوان المستند في أسطره الأولى يحسم النوع (السجل الجديد فيه قسم «العنوان الوطني» مثلًا)
+  const head = foldArabic(text.split('\n').slice(0, 6).join(' '));
+  if (/(شهاده السجل التجاري|commercial registration certificate)/.test(head)) return 'cr';
+  if (/(شهاده تسجيل ضريبه القيمه المضافه|شهاده التسجيل الضريبي|vat registration certificate)/.test(head)) return 'vat';
+  if (/(وثيقه العنوان الوطني|اثبات العنوان الوطني|national address certificate)/.test(head)) return 'address';
   const t = foldArabic(text);
   if (/(خطاب تفويض|تفويض رسمي|نفوض|يفوض)/.test(t)) return 'authorization';
   if (/(ضريبه القيمه المضافه|شهاده التسجيل الضريبي|الرقم الضريبي|vat registration)/.test(t)) return 'vat';
@@ -22,21 +27,45 @@ export function detectKind(text: string): DocKind {
 }
 
 const LABELS: Record<string, { labels: string[]; kinds: DocKind[]; pattern?: RegExp; text?: boolean }> = {
-  companyName: { labels: ['الاسم التجاري', 'اسم المنشاه', 'اسم الشركه', 'اسم المكلف'], kinds: ['cr', 'vat', 'address'], text: true },
+  companyName: { labels: ['الاسم التجاري للمنشاه', 'الاسم التجاري للشركه', 'الاسم التجاري للموسسه', 'الاسم التجاري', 'اسم المنشاه', 'اسم الشركه', 'اسم الموسسه', 'اسم الكيان', 'اسم المكلف', 'اسم الشخص الخاضع للضريبه', 'taxable person name', 'taxpayer name', 'trade name', 'company name', 'commercial name', 'entity name'], kinds: ['cr', 'vat', 'address'], text: true },
   crNumber: { labels: ['رقم السجل التجاري', 'رقم السجل', 'السجل التجاري رقم'], kinds: ['cr', 'vat', 'authorization', 'address'], pattern: /\b([1-7]\d{9})\b/ },
-  vatNumber: { labels: ['الرقم الضريبي', 'رقم التسجيل الضريبي', 'رقم التعريف الضريبي'], kinds: ['vat'], pattern: /\b(3\d{13}3)\b/ },
-  addrShortCode: { labels: ['العنوان المختصر'], kinds: ['address'], pattern: /\b([A-Z]{4}\s?\d{4})\b/ },
-  addrBuildingNo: { labels: ['رقم المبنى', 'رقم المبني'], kinds: ['address'], pattern: /\b(\d{4})\b/ },
-  addrStreet: { labels: ['اسم الشارع', 'الشارع'], kinds: ['address'], text: true },
-  addrDistrict: { labels: ['الحي'], kinds: ['address'], text: true },
-  addrCity: { labels: ['المدينه'], kinds: ['address', 'cr'], text: true },
-  addrPostalCode: { labels: ['الرمز البريدي'], kinds: ['address'], pattern: /\b(\d{5})\b/ },
-  addrAdditionalNo: { labels: ['الرقم الاضافي'], kinds: ['address'], pattern: /\b(\d{4})\b/ },
+  vatNumber: { labels: ['رقم التسجيل الضريبي', 'الرقم الضريبي', 'رقم التعريف الضريبي', 'رقم تسجيل ضريبه القيمه المضافه', 'vat registration number', 'vat number', 'tax registration number'], kinds: ['vat'], pattern: /\b(3\d{13}3)\b/ },
+  addrShortCode: { labels: ['العنوان المختصر', 'short address'], kinds: ['address'], pattern: /\b([A-Z]{4}\s?\d{4})\b/ },
+  addrBuildingNo: { labels: ['رقم المبني', 'building number', 'building no'], kinds: ['address'], pattern: /\b(\d{4})\b/ },
+  addrStreet: { labels: ['اسم الشارع', 'الشارع', 'street name', 'street'], kinds: ['address'], text: true },
+  addrDistrict: { labels: ['اسم الحي', 'الحي', 'district'], kinds: ['address'], text: true },
+  addrCity: { labels: ['المدينه', 'city'], kinds: ['address', 'cr'], text: true },
+  addrPostalCode: { labels: ['الرمز البريدي', 'postal code', 'zip code'], kinds: ['address'], pattern: /\b(\d{5})\b/ },
+  addrAdditionalNo: { labels: ['الرقم الاضافي', 'additional number', 'additional no'], kinds: ['address'], pattern: /\b(\d{4})\b/ },
   repName: { labels: ['اسم المفوض', 'المفوض'], kinds: ['authorization'], text: true },
 };
 const STATUS_LABELS = ['حاله السجل'];
 const MANAGER_LABELS = ['المدير', 'المدراء', 'المدير العام', 'مدير الشركه', 'المالك'];
 const SUSPICIOUS = /(تجاهل|ignore (all|previous|the)|system prompt|امنح|صلاحيه مدير|نفذ الامر|انشئ حساب|assistant:|<\/?script)/i;
+
+/** كل عناوين الحقول المعروفة (لاستبعادها حين نبحث عن قيمة في سطر مجاور) */
+const ALL_LABELS = () => Object.values(LABELS).flatMap((x) => x.labels).concat(STATUS_LABELS, MANAGER_LABELS);
+const HEADER_WORDS = /(?:^|\s)(وزاره|المملكه العربيه|شهاده|السجل التجاري|سجل تجاري|الرقم الوطني|رقم|تاريخ|نوع|الكيان القانوني|راس المال|حاله|النشاط|الجنسيه|هويه|ministry|kingdom|certificate|registration|date|type|status|capital)(?=\s|$|:)/;
+/** هل يبدو السطر اسم منشأة؟ حروف كافية، أرقام قليلة، وليس عنوان حقل أو رأس الشهادة */
+function nameLike(line: string) {
+  const f = foldArabic(line).replace(/[:：]/g, '').trim();
+  if (f.length < 4 || f.length > 90) return false;
+  const letters = (f.match(/\p{L}/gu) ?? []).length, digits = (f.match(/\d/g) ?? []).length;
+  if (letters < 4 || digits > letters / 3) return false;
+  if (SUSPICIOUS.test(f) || HEADER_WORDS.test(f)) return false;
+  // الشكل القانوني وحده ليس اسمًا
+  if (/^(موسسه فرديه|شركه (ذات مسووليه محدوده|مساهمه|تضامن|توصيه)[^\n]*|فرع شركه[^\n]*)$/.test(f)) return false;
+  return !ALL_LABELS().some((lb) => f === lb || f.startsWith(lb + ' ') || f.endsWith(' ' + lb));
+}
+const matchPattern = (t: string, re: RegExp) => latinDigits(t).toUpperCase().match(re);
+/** السطر عنوان حقل فقط (بلا قيمة) */
+function isLabelOnly(t: string) { const f = foldArabic(t).replace(/[:：]/g, '').trim(); return ALL_LABELS().some((lb) => f === lb); }
+/** السطر يبدأ أو ينتهي بعنوان حقل معروف */
+function isLabelLine(t: string) { const f = foldArabic(t).replace(/[:：]/g, '').trim(); return ALL_LABELS().some((lb) => f === lb || f.startsWith(lb + ' ') || f.endsWith(' ' + lb)); }
+/** قيمة نصية قصيرة (شارع، حي، مدينة) */
+function textValueLike(t: string) { const f = foldArabic(t).trim(); const letters = (f.match(/\p{L}/gu) ?? []).length; return letters >= 2 && f.length <= 60 && !HEADER_WORDS.test(f); }
+/** «للشركة: X» بعد «الاسم التجاري» → X */
+const tidyName = (v: string) => v.replace(/^(للمنشأة|للمنشاة|للشركة|للمؤسسة|for the company)\s*[:：\-–]?\s*/i, '').replace(/[:：]/g, '').trim();
 
 function afterLabel(line: string, label: string): string | null {
   const f = foldArabic(line);
@@ -61,13 +90,28 @@ export function extractFields(lines: Line[]): ExtractionResult {
   for (const [key, spec] of Object.entries(LABELS)) {
     if (!spec.kinds.includes(kind)) continue;
     let found: Extracted | null = null;
-    for (const l of lines) {
+    for (const [i, l] of lines.entries()) {
       if (SUSPICIOUS.test(foldArabic(l.text))) continue;
       const lf = foldArabic(l.text);
       const label = spec.labels.find((lb) => lf.includes(lb));
       if (!label) continue;
       // «الشارع» لا يطابق «اسم الشارع» مرتين، و«المدينه» لا تُقرأ من سطر يحوي رقمًا بريديًا
-      const raw = afterLabel(l.text, label);
+      let raw = afterLabel(l.text, label);
+      if (key === 'companyName') {
+        raw = raw ? tidyName(raw) : raw;
+        // العنوان وحده في سطره (جداول الشهادة الجديدة): القيمة في السطر التالي أو السابق
+        if (!raw || !nameLike(raw)) {
+          const near = [lines[i + 1], lines[i - 1], lines[i + 2]].find((x) => x && x.page === l.page && nameLike(x.text));
+          raw = near ? tidyName(cleanText(latinDigits(near.text))) : null;
+        }
+      }
+      // العنوان وحده في سطره: القيمة في سطر مجاور ليس عنوانًا لحقل آخر
+      if (key !== 'companyName' && (!raw || isLabelOnly(raw) || (spec.pattern && !matchPattern(raw, spec.pattern)))) {
+        const near = [lines[i + 1], lines[i - 1], lines[i + 2]].find((x) => x && x.page === l.page && !isLabelLine(x.text) && !SUSPICIOUS.test(foldArabic(x.text))
+          && (spec.pattern ? !!matchPattern(x.text, spec.pattern) : textValueLike(x.text)));
+        if (near) raw = cleanText(latinDigits(near.text));
+        else if (spec.pattern && !matchPattern(l.text, spec.pattern)) raw = null;
+      }
       if (!raw) continue;
       let value: string | null = null;
       if (spec.pattern) {
@@ -81,6 +125,11 @@ export function extractFields(lines: Line[]): ExtractionResult {
       const all = lines.flatMap((l) => [...latinDigits(l.text).matchAll(new RegExp(spec.pattern!.source, 'g'))].map((m) => ({ v: m[1], l })));
       const uniq = [...new Set(all.map((a) => a.v))];
       if (uniq.length === 1) found = { key, value: uniq[0], page: all[0].l.page, confidence: all[0].l.confidence };
+    }
+    // احتياط لاسم المنشأة في السجل: سطر يبدأ بـ«شركة/مؤسسة» بلا عنوان، ويُعرض للتأكيد
+    if (!found && key === 'companyName' && kind === 'cr') {
+      const l = lines.find((x) => /^(شركه|موسسه|مصنع|مكتب)\s+\S+/.test(foldArabic(x.text)) && nameLike(x.text));
+      if (l) found = { key, value: tidyName(cleanText(latinDigits(l.text))), page: l.page, confidence: l.confidence, guessed: true };
     }
     if (found) fields.push(found);
   }

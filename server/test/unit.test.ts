@@ -76,6 +76,32 @@ describe('الاستخراج', () => {
     expect(r.fields.find((f) => f.key === 'crNumber')).toMatchObject({ value: '1010987654', page: 1 });
     expect(r.managers).toEqual(['سالم عبدالله القحطاني']);
   });
+  it('اسم المنشأة في الشهادة الجديدة: العنوان في سطر والقيمة في سطر', () => {
+    const name = (lines: string[]) => extractFields(lines.map((text) => ({ text, page: 1 }))).fields.find((f) => f.key === 'companyName');
+    // العنوان ثم القيمة تحته
+    expect(name(['شهادة السجل التجاري', 'الرقم الوطني الموحد', '7036677990', 'الاسم التجاري', 'شركة الدرب الأخضر للتجارة المتنوعة'])).toMatchObject({ value: 'شركة الدرب الأخضر للتجارة المتنوعة' });
+    // القيمة فوق العنوان
+    expect(name(['السجل التجاري', 'مؤسسة الوادي للنقليات', 'اسم المؤسسة', 'نوع الكيان', 'مؤسسة فردية'])).toMatchObject({ value: 'مؤسسة الوادي للنقليات' });
+    // «الاسم التجاري للشركة: ...» على نفس السطر
+    expect(name(['السجل التجاري', 'الاسم التجاري للشركة: شركة الأفق للنقل المحدودة'])).toMatchObject({ value: 'شركة الأفق للنقل المحدودة' });
+    // عنوان إنجليزي
+    expect(name(['Commercial Registration', 'Trade Name: Alofoq Transport Co.'])).toMatchObject({ value: 'Alofoq Transport Co.' });
+    // بلا عنوان: سطر يبدأ بـ«شركة» يُقرأ ويُعرض للتأكيد
+    expect(name(['وزارة التجارة', 'شهادة السجل التجاري', 'شركة النسيم للخدمات اللوجستية', 'الرقم الوطني الموحد 7036677990'])).toMatchObject({ value: 'شركة النسيم للخدمات اللوجستية', guessed: true });
+    // لا يأخذ رأس الشهادة أو عنوانًا آخر اسمًا
+    expect(name(['وزارة التجارة', 'شهادة السجل التجاري', 'الاسم التجاري', 'رقم السجل التجاري', '1010987654'])).toBeUndefined();
+  });
+  it('العنوان الوطني والشهادة الضريبية: القيم تحت عناوينها تُقرأ كلها بلا إدخال يدوي', () => {
+    const get = (lines: string[]) => Object.fromEntries(extractFields(lines.map((text) => ({ text, page: 1 }))).fields.map((f) => [f.key, f.value]));
+    expect(get(['العنوان الوطني', 'العنوان المختصر', 'RRAB1234', 'رقم المبنى', '8228', 'اسم الشارع', 'طريق الملك فهد', 'الحي', 'العليا', 'المدينة', 'الرياض', 'الرمز البريدي', '12214', 'الرقم الإضافي', '3456']))
+      .toMatchObject({ addrShortCode: 'RRAB1234', addrBuildingNo: '8228', addrStreet: 'طريق الملك فهد', addrDistrict: 'العليا', addrCity: 'الرياض', addrPostalCode: '12214', addrAdditionalNo: '3456' });
+    expect(get(['National Address', 'Building Number: 8228', 'Street: King Fahd Rd', 'District: Al Olaya', 'City: Riyadh', 'Postal Code: 12214', 'Additional Number: 3456']))
+      .toMatchObject({ addrBuildingNo: '8228', addrStreet: 'King Fahd Rd', addrDistrict: 'Al Olaya', addrCity: 'Riyadh', addrPostalCode: '12214', addrAdditionalNo: '3456' });
+    expect(get(['شهادة تسجيل ضريبة القيمة المضافة', 'اسم المكلف', 'شركة الأفق للنقل المحدودة', 'رقم التسجيل الضريبي', '310123456700003']))
+      .toMatchObject({ companyName: 'شركة الأفق للنقل المحدودة', vatNumber: '310123456700003' });
+    // السجل الجديد فيه قسم «العنوان الوطني» ويبقى سجلًا
+    expect(extractFields([{ text: 'شهادة السجل التجاري', page: 1 }, { text: 'العنوان الوطني', page: 1 }]).kind).toBe('cr');
+  });
   it('الأوامر داخل المستند تبقى بيانات: لا تُستخرج ويُوسم المستند', () => {
     const r = extractFields([
       { text: 'السجل التجاري', page: 1 }, { text: 'رقم السجل التجاري: 1010987654', page: 1 },
